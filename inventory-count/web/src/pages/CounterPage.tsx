@@ -43,6 +43,8 @@ import { useDebounced, useOnline, useWarehouseName } from '../hooks';
 import { tokens } from '../theme/theme';
 import { uuid } from '../uuid';
 import { compressPhoto } from '../photo';
+import { canScanLive, decodeBarcodeFromPhoto, LiveScanner } from '../components/BarcodeScanner';
+import PhotoCameraRounded from '@mui/icons-material/PhotoCameraRounded';
 
 interface Ctx {
   roundId: number;
@@ -111,7 +113,7 @@ export function CounterPage({ user }: { user: User }) {
   );
 }
 
-type Panel = { kind: 'idle' } | { kind: 'item'; item: BlindItem } | { kind: 'result'; result: CountResult } | { kind: 'exception'; code: string };
+type Panel = { kind: 'idle' } | { kind: 'item'; item: BlindItem } | { kind: 'exception'; code: string };
 
 function CountWorkspace({
   ctx,
@@ -134,6 +136,11 @@ function CountWorkspace({
   const [panel, setPanel] = useState<Panel>({ kind: 'idle' });
   const [notFound, setNotFound] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [last, setLast] = useState<CountResult | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [decoding, setDecoding] = useState(false);
+  const photoScanRef = useRef<HTMLInputElement>(null);
+  const live = canScanLive();
   const dq = useDebounced(query.trim(), 250);
   const base = `/api/rounds/${ctx.roundId}`;
   const whParam = user.role === 'manager' ? `&warehouse=${encodeURIComponent(ctx.warehouse)}` : '';
@@ -156,9 +163,12 @@ function CountWorkspace({
     setQuery('');
   };
 
-  const onScan = async (e: FormEvent) => {
+  const onScan = (e: FormEvent) => {
     e.preventDefault();
-    const code = query.trim();
+    void lookupCode(query.trim());
+  };
+
+  const lookupCode = async (code: string) => {
     if (!code) return;
     setScanError(null);
     try {
@@ -173,6 +183,28 @@ function CountWorkspace({
       setScanError(err instanceof ApiError ? err.message : 'החיפוש נכשל');
     }
   };
+
+  const onCameraCode = (code: string) => {
+    setScannerOpen(false);
+    setQuery(code);
+    void lookupCode(code);
+  };
+
+  const onPhotoScan = async (file: File | undefined) => {
+    if (photoScanRef.current) photoScanRef.current.value = '';
+    if (!file) return;
+    setDecoding(true);
+    setScanError(null);
+    try {
+      onCameraCode(await decodeBarcodeFromPhoto(file));
+    } catch (e) {
+      setScanError(e instanceof Error ? e.message : 'לא זוהה ברקוד');
+    } finally {
+      setDecoding(false);
+    }
+  };
+
+  const openCamera = () => (live ? setScannerOpen(true) : photoScanRef.current?.click());
 
   const blocked =
     ctx.status === 'paused'
@@ -232,7 +264,7 @@ function CountWorkspace({
               setNotFound(null);
               if (e.target.value && panel.kind !== 'item') setPanel({ kind: 'idle' });
             }}
-            placeholder="סרקו ברקוד או הקלידו מק״ט / תיאור"
+            placeholder="ברקוד, מק״ט או תיאור"
             autoComplete="off"
             inputProps={{ 'aria-label': 'סריקה או חיפוש פריט', enterKeyHint: 'search', style: { fontSize: '1.15rem' } }}
             InputProps={{
@@ -241,19 +273,56 @@ function CountWorkspace({
                   <QrCodeScannerRounded sx={{ color: tokens.accent }} />
                 </InputAdornment>
               ),
-              endAdornment: query ? (
+              endAdornment: (
                 <InputAdornment position="end">
-                  <IconButton aria-label="ניקוי" onClick={() => (setQuery(''), focusScan())} edge="end">
-                    <CloseRounded />
-                  </IconButton>
+                  {query && (
+                    <IconButton aria-label="ניקוי" onClick={() => (setQuery(''), focusScan())}>
+                      <CloseRounded />
+                    </IconButton>
+                  )}
+                  <Button
+                    variant="contained"
+                    onClick={openCamera}
+                    disabled={decoding}
+                    startIcon={decoding ? <CircularProgress size={18} color="inherit" /> : <PhotoCameraRounded />}
+                    sx={{ minHeight: 44, whiteSpace: 'nowrap', marginInlineStart: 0.5 }}
+                    aria-label="סריקת ברקוד במצלמה"
+                  >
+                    {decoding ? 'מזהה…' : 'מצלמה'}
+                  </Button>
                 </InputAdornment>
-              ) : undefined,
+              ),
               sx: { minHeight: 60 },
             }}
           />
         </Paper>
+        <input ref={photoScanRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onPhotoScan(e.target.files?.[0])} />
+        <LiveScanner open={scannerOpen} onClose={() => (setScannerOpen(false), focusScan())} onResult={onCameraCode} />
 
         {scanError && <Alert severity="error">{scanError}</Alert>}
+        {last && panel.kind !== 'item' && (
+          <LastSaved
+            result={last}
+            canCancel={ctx.status === 'open' || user.role === 'manager'}
+            onMore={() =>
+              select({
+                warehouse: last.warehouse,
+                itemCode: last.itemCode,
+                itemName: last.itemName,
+                barcodes: [],
+                counted: true,
+                recountRequested: last.type === 'recount',
+              })
+            }
+            onCancelled={() => {
+              setLast(null);
+              void qc.invalidateQueries({ queryKey: ['my-actions', ctx.roundId] });
+              void qc.invalidateQueries({ queryKey: ['my-assignment'] });
+              void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] });
+              focusScan();
+            }}
+          />
+        )}
         {notFound && (
           <Alert
             severity="warning"
@@ -278,29 +347,15 @@ function CountWorkspace({
             warehouseParam={user.role === 'manager' ? ctx.warehouse : undefined}
             onCancel={() => (setPanel({ kind: 'idle' }), focusScan())}
             onSaved={(result) => {
-              setPanel({ kind: 'result', result });
+              // Straight back to scanning the next item; the result stays visible in a compact strip.
+              setLast(result);
+              setPanel({ kind: 'idle' });
+              setQuery('');
               void qc.invalidateQueries({ queryKey: ['my-actions', ctx.roundId] });
               void qc.invalidateQueries({ queryKey: ['my-assignment'] });
               void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] });
               focusScan();
             }}
-          />
-        )}
-
-        {panel.kind === 'result' && (
-          <ResultCard
-            result={panel.result}
-            onAgain={() =>
-              select({
-                warehouse: panel.result.warehouse,
-                itemCode: panel.result.itemCode,
-                itemName: panel.result.itemName,
-                barcodes: [],
-                counted: true,
-                recountRequested: panel.result.type === 'recount',
-              })
-            }
-            onNext={() => (setPanel({ kind: 'idle' }), focusScan())}
           />
         )}
 
@@ -441,69 +496,62 @@ function ItemEntry({
           {save.isPending ? 'שומר…' : !online ? 'אין חיבור – לא ניתן לשמור' : 'הוסף לספירה'}
         </Button>
         <Typography variant="body2" sx={{ textAlign: 'center' }}>
-          יתרת SAP תוצג אחרי השמירה.
+          Enter שומר וחוזר לסריקה. יתרת SAP תוצג אחרי השמירה.
         </Typography>
       </Stack>
     </Paper>
   );
 }
 
-function ResultCard({ result, onAgain, onNext }: { result: CountResult; onAgain: () => void; onNext: () => void }) {
+/** Compact confirmation of the last save. The counter keeps scanning; no extra screen to dismiss. */
+function LastSaved({
+  result,
+  canCancel,
+  onMore,
+  onCancelled,
+}: {
+  result: CountResult;
+  canCancel: boolean;
+  onMore: () => void;
+  onCancelled: () => void;
+}) {
   const isRecount = result.type === 'recount';
   const tone = result.comparison === 'match' ? tokens.success : result.comparison === 'higher' ? tokens.warning : tokens.danger;
+  const cancel = useMutation({
+    mutationFn: () => api.post(`/api/counts/${result.actionId}/cancel`, { reason: 'בוטל מיד אחרי השמירה' }),
+    onSuccess: onCancelled,
+  });
   return (
-    <Paper
-      variant="outlined"
-      role="status"
-      aria-live="polite"
-      sx={{ p: { xs: 2, sm: 3 }, borderRadius: 3, borderColor: tone, borderWidth: 2 }}
-    >
-      <Stack spacing={2.5}>
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ color: tokens.success }}>
-          <CheckRounded />
-          <Typography sx={{ fontWeight: 700 }}>
-            {result.duplicate ? 'הפעולה כבר נשמרה קודם' : `נשמר: ${num(result.qty)} יח׳`} · {time(result.createdAt)}
-          </Typography>
-        </Stack>
-        <Box>
-          <Typography variant="h3">{result.itemName}</Typography>
-          <Typography variant="body2">
-            {result.itemCode}
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 1.5 }}>
-          <Metric label="יתרת SAP" value={num(result.sapQty)} />
-          <Metric label={isRecount ? 'סה״כ בספירה חוזרת' : 'סה״כ נספר בסבב'} value={num(result.comparedQty)} />
-          <Metric label="הפרש" value={signed(result.comparedQty - result.sapQty)} color={tone} />
-        </Box>
-        <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap" useFlexGap>
-          <ComparisonChip value={result.comparison} size="medium" />
-          {result.comparison !== 'match' && (
-            <Typography variant="body2">אם יש ספק, ספרו שוב ושמרו כמות נוספת, או בטלו את הפעולה ברשימה.</Typography>
-          )}
-        </Stack>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-          <Button variant="contained" size="large" onClick={onNext} sx={{ flex: 1 }}>
-            פריט הבא
-          </Button>
-          <Button variant="outlined" size="large" startIcon={<ReplayRounded />} onClick={onAgain} sx={{ flex: 1 }}>
-            להוסיף כמות לאותו פריט
-          </Button>
-        </Stack>
+    <Paper variant="outlined" role="status" aria-live="polite" sx={{ p: 1.5, borderRadius: 3, borderColor: tone }}>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <CheckRounded sx={{ color: tokens.success }} />
+        <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0 }} noWrap>
+          נשמר {num(result.qty)} יח׳ · {result.itemName}
+        </Typography>
+        <Typography variant="body2">{time(result.createdAt)}</Typography>
       </Stack>
+      <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1.5} rowGap={1} sx={{ mt: 1 }}>
+        <Typography variant="body2" sx={{ color: 'text.primary' }}>
+          SAP <b>{num(result.sapQty)}</b> · {isRecount ? 'חוזרת' : 'נספר'} <b>{num(result.comparedQty)}</b> · הפרש{' '}
+          <Box component="b" sx={{ color: tone }}>{signed(result.comparedQty - result.sapQty)}</Box>
+        </Typography>
+        <ComparisonChip value={result.comparison} />
+        <Box sx={{ flex: 1 }} />
+        <Button size="small" startIcon={<ReplayRounded />} onClick={onMore}>
+          עוד כמות לפריט
+        </Button>
+        {canCancel && (
+          <Button size="small" color="error" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+            ביטול השמירה
+          </Button>
+        )}
+      </Stack>
+      {cancel.error && (
+        <Alert severity="error" sx={{ mt: 1 }}>
+          {cancel.error instanceof ApiError ? cancel.error.message : 'הביטול נכשל'}
+        </Alert>
+      )}
     </Paper>
-  );
-}
-
-
-function Metric({ label, value, color }: { label: string; value: string; color?: string }) {
-  return (
-    <Box sx={{ bgcolor: tokens.canvas, borderRadius: 2, p: 1.5 }}>
-      <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-        {label}
-      </Typography>
-      <Typography sx={{ fontSize: '1.6rem', fontWeight: 700, color: color ?? 'text.primary', lineHeight: 1.3 }}>{value}</Typography>
-    </Box>
   );
 }
 

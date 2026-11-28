@@ -43,13 +43,13 @@ export function RoundsPage() {
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell>#</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>#</TableCell>
                   <TableCell>שם</TableCell>
-                  <TableCell>מחסנים</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>מחסנים</TableCell>
                   <TableCell>סטטוס</TableCell>
-                  <TableCell>צילום מצב SAP</TableCell>
-                  <TableCell>נפתח ע״י</TableCell>
-                  <TableCell>מסמך SAP</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>צילום מצב SAP</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>נפתח ע״י</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>מסמך SAP</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -62,15 +62,15 @@ export function RoundsPage() {
                     tabIndex={0}
                     onKeyDown={(e) => e.key === 'Enter' && navigate(`/rounds/${r.id}`)}
                   >
-                    <TableCell>{r.id}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>{r.id}</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
-                    <TableCell>{r.warehouses.join(', ')}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.warehouses.join(', ')}</TableCell>
                     <TableCell>
                       <RoundStatusChip status={r.status} />
                     </TableCell>
-                    <TableCell>{dateTime(r.snapshotAt)}</TableCell>
-                    <TableCell>{r.createdBy}</TableCell>
-                    <TableCell>{r.sapDocNum ? `#${r.sapDocNum}` : '—'}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{dateTime(r.snapshotAt)}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.createdBy}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.sapDocNum ? `#${r.sapDocNum}` : '—'}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

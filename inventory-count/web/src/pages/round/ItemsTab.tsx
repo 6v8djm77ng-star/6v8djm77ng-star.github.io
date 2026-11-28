@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   Box,
+  ButtonBase,
+  useMediaQuery,
+  useTheme,
   InputAdornment,
   MenuItem,
   Paper,
@@ -48,6 +51,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(50);
   const [open, setOpen] = useState<{ warehouse: string; itemCode: string } | null>(null);
+  const compact = useMediaQuery(useTheme().breakpoints.down('md'));
 
   const items = useQuery({
     queryKey: ['items', id, filter, warehouse, dq],
@@ -131,6 +135,9 @@ export function ItemsTab({ data }: { data: RoundData }) {
           </EmptyState>
         ) : (
           <>
+            {compact ? (
+              <ItemCards rows={pageRows} onOpen={(r) => setOpen({ warehouse: r.warehouse, itemCode: r.itemCode })} />
+            ) : (
             <Box sx={{ overflowX: 'auto' }}>
               <Table size="small" sx={{ minWidth: 900 }}>
                 <TableHead>
@@ -193,6 +200,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
                 </TableBody>
               </Table>
             </Box>
+            )}
             <TablePagination
               component="div"
               count={rows.length}
@@ -210,5 +218,47 @@ export function ItemsTab({ data }: { data: RoundData }) {
 
       <ItemDrawer data={data} target={open} onClose={() => setOpen(null)} />
     </Stack>
+  );
+}
+
+/** Phone layout: one card per item instead of a wide table that scrolls sideways. */
+function ItemCards({ rows, onOpen }: { rows: ItemRow[]; onOpen: (r: ItemRow) => void }) {
+  return (
+    <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+      {rows.map((r) => (
+        <Box component="li" key={`${r.warehouse}-${r.itemCode}`} sx={{ borderBottom: `1px solid ${tokens.line}` }}>
+          <ButtonBase
+            onClick={() => onOpen(r)}
+            sx={{ width: '100%', display: 'block', textAlign: 'start', px: 2, py: 1.5, '&:hover': { bgcolor: 'action.hover' } }}
+          >
+            <Stack direction="row" spacing={1.5} alignItems="flex-start">
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 600 }} noWrap>
+                  {r.itemName}
+                </Typography>
+                <Typography variant="body2">
+                  <bdi>{r.itemCode}</bdi> · מחסן {r.warehouse}
+                </Typography>
+              </Box>
+              <Box sx={{ textAlign: 'left', flexShrink: 0 }}>
+                <Typography
+                  sx={{ fontWeight: 700, fontSize: '1.15rem', color: !r.diff ? tokens.inkSubtle : r.diff > 0 ? tokens.warning : tokens.danger }}
+                >
+                  {signed(r.diff)}
+                </Typography>
+                <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
+                  SAP {num(r.sapQty)} · סופי {num(r.finalQty)}
+                </Typography>
+              </Box>
+            </Stack>
+            <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+              <ItemStateChip state={r.state} />
+              {r.comparison && <ComparisonChip value={r.comparison} />}
+              {r.zones > 1 && <Typography variant="body2" sx={{ color: tokens.warning, fontWeight: 600 }}>{r.zoneNames}</Typography>}
+            </Stack>
+          </ButtonBase>
+        </Box>
+      ))}
+    </Box>
   );
 }
