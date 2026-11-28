@@ -99,6 +99,18 @@ nssm start InventoryCount
 ### HTTPS
 ברשת פנימית אפשר לעבוד ב-HTTP. מומלץ HTTPS (reverse proxy כמו IIS או Caddy) ואז `COOKIE_SECURE=true`.
 
+## הדגמה עם פריטים אמיתיים (בלי לכתוב ל-SAP)
+במצב `SAP_MODE=mock` המערכת טוענת פריטים מהקובץ `MOCK_DATA_PATH` אם הוא קיים. אם הוא לא קיים, היא משתמשת בנתוני הדוגמה.
+הקובץ נוצר בסקריפט שקורא מ-SAP **בלבד** (רק SELECT). בשביל הסקריפט צריך את פרטי `SAP_SQL_*` בקובץ `.env`:
+
+```bash
+cd server
+node dist/tools/extract-mock-items.js --list-groups
+node dist/tools/extract-mock-items.js --groups 105,112
+```
+
+אחרי החילוץ מפעילים את השרת מחדש ופותחים **סבב חדש**. הסיבה: צילום המצב של היתרות נשמר ברגע פתיחת הסבב.
+
 ## גיבוי ושחזור
 - גיבוי אוטומטי בהפעלה ופעם ביום אל `data/backups/`. נשמרים 14 העותקים האחרונים.
 - **שחזור:** לעצור את השירות, להעתיק את קובץ הגיבוי במקום `data/inventory.db`, ולהפעיל מחדש.

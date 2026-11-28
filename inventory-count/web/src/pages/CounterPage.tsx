@@ -525,7 +525,7 @@ function LastSaved({
     <Paper variant="outlined" role="status" aria-live="polite" sx={{ p: 1.5, borderRadius: 3, borderColor: tone }}>
       <Stack direction="row" spacing={1} alignItems="center">
         <CheckRounded sx={{ color: tokens.success }} />
-        <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0 }} noWrap>
+        <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
           נשמר {num(result.qty)} יח׳ · {result.itemName}
         </Typography>
         <Typography variant="body2">{time(result.createdAt)}</Typography>
@@ -603,7 +603,7 @@ function ItemList({
                 sx={{ width: '100%', justifyContent: 'flex-start', textAlign: 'start', px: 2, py: 1.5, gap: 2, '&:hover': { bgcolor: 'action.hover' } }}
               >
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 600 }} noWrap>
+                  <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                     {i.itemName}
                   </Typography>
                   <Typography variant="body2">
@@ -809,7 +809,7 @@ function RecentActions({ ctx, user }: { ctx: Ctx; user: User }) {
                     {num(a.qty)}
                   </Typography>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography sx={{ fontWeight: 500, fontSize: '0.95rem' }} noWrap>
+                    <Typography sx={{ fontWeight: 500, fontSize: '0.95rem', overflowWrap: 'anywhere' }}>
                       {a.itemName}
                     </Typography>
                     <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>

@@ -14,6 +14,8 @@ const schema = z.object({
   BOOTSTRAP_ADMIN_PIN: z.string().optional(),
   WAREHOUSES: z.string().default('15:מחסן מעבדה,151:מחסן צבר'),
   SAP_MODE: z.enum(['mock', 'live']).default('mock'),
+  // demo mode only: items file (real SKUs, read-only extract). Falls back to built-in sample data if missing.
+  MOCK_DATA_PATH: z.string().default('./data/mock-items.json'),
   SAP_SQL_SERVER: z.string().optional(),
   SAP_SQL_DATABASE: z.string().optional(),
   SAP_SQL_USER: z.string().optional(),

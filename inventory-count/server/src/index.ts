@@ -2,6 +2,7 @@ import { readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'no
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
+import { loadDotEnv } from './env.js';
 import { openDatabase } from './db/database.js';
 import { buildApp, createServices } from './http/app.js';
 import { createSapGateway } from './sap/index.js';
@@ -27,6 +28,7 @@ const app = await buildApp({
 
 await app.listen({ port: cfg.PORT, host: cfg.HOST });
 app.log.info(`SAP mode: ${cfg.SAP_MODE}`);
+if ('source' in sap) app.log.info(`Demo items source: ${(sap as { source: string }).source === 'file' ? resolve(cfg.MOCK_DATA_PATH) : 'built-in sample data'}`);
 
 // Daily online backup (consistent while running, WAL-safe). Keeps the last 14 copies.
 const backupDir = resolve(dirname(resolve(cfg.DB_PATH)), 'backups');
@@ -55,16 +57,3 @@ const shutdown = async (signal: string) => {
 };
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
-
-/** Minimal .env loader (no extra dependency). Real env vars win. */
-function loadDotEnv() {
-  const file = resolve(process.cwd(), '.env');
-  if (!existsSync(file)) return;
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (!m || line.trim().startsWith('#')) continue;
-    const [, key, raw] = m;
-    if (process.env[key!] !== undefined) continue;
-    process.env[key!] = raw!.replace(/^(['"])(.*)\1$/, '$2');
-  }
-}

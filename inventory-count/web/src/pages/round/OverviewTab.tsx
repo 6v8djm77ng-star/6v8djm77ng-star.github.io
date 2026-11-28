@@ -123,7 +123,7 @@ export function OverviewTab({ data }: { data: RoundData }) {
                 >
                   <Typography sx={{ fontWeight: 700, minWidth: 40, textAlign: 'center' }}>{num(r.qty)}</Typography>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography noWrap sx={{ fontWeight: 500, fontSize: '0.95rem' }}>
+                    <Typography sx={{ fontWeight: 500, fontSize: '0.95rem', overflowWrap: 'anywhere' }}>
                       {r.itemName}
                     </Typography>
                     <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>

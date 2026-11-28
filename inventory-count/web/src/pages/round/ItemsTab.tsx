@@ -169,8 +169,8 @@ export function ItemsTab({ data }: { data: RoundData }) {
                       <TableCell sx={{ fontWeight: 600 }}>
                         <bdi>{r.itemCode}</bdi>
                       </TableCell>
-                      <TableCell sx={{ maxWidth: 280 }}>
-                        <Typography noWrap sx={{ fontSize: 'inherit' }}>
+                      <TableCell sx={{ minWidth: 220, maxWidth: 380 }}>
+                        <Typography sx={{ fontSize: 'inherit', overflowWrap: 'anywhere' }}>
                           {r.itemName}
                         </Typography>
                       </TableCell>
@@ -233,7 +233,7 @@ function ItemCards({ rows, onOpen }: { rows: ItemRow[]; onOpen: (r: ItemRow) => 
           >
             <Stack direction="row" spacing={1.5} alignItems="flex-start">
               <Box sx={{ flex: 1, minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 600 }} noWrap>
+                <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                   {r.itemName}
                 </Typography>
                 <Typography variant="body2">

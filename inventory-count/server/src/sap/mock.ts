@@ -1,4 +1,26 @@
+import { existsSync, readFileSync } from 'node:fs';
 import type { InventoryCountingInput, SapGateway, SnapshotRow, StockMovement } from './types.js';
+
+/**
+ * Optional real-data file for demo mode (written by tools/extract-mock-items).
+ * Lets people test with real SKUs/descriptions while nothing is ever written to SAP.
+ */
+export function loadMockFile(path: string | undefined): SnapshotRow[] | null {
+  if (!path || !existsSync(path)) return null;
+  const raw = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as unknown;
+  const list = Array.isArray(raw) ? raw : (raw as { items?: unknown[] }).items;
+  if (!Array.isArray(list)) throw new Error(`${path}: expected an array of items`);
+  const rows = list.map((r, i) => {
+    const o = r as Record<string, unknown>;
+    if (typeof o.warehouse !== 'string' || typeof o.itemCode !== 'string' || typeof o.itemName !== 'string' || typeof o.onHand !== 'number') {
+      throw new Error(`${path}: item #${i + 1} must have warehouse, itemCode, itemName (strings) and onHand (number)`);
+    }
+    const barcodes = Array.isArray(o.barcodes) ? o.barcodes.filter((b): b is string => typeof b === 'string' && b.trim() !== '') : [];
+    return { warehouse: o.warehouse, itemCode: o.itemCode, itemName: o.itemName, barcodes, onHand: o.onHand };
+  });
+  if (rows.length === 0) throw new Error(`${path}: file has no items`);
+  return rows;
+}
 
 const NAMES = [
   'מיקסר ידני 400W', 'קומקום חשמלי 1.7 ל׳', 'מצנם 2 פרוסות', 'טוסטר אובן 23 ל׳', 'בלנדר מוט',
@@ -30,11 +52,18 @@ function seed(): SnapshotRow[] {
 /** In-memory SAP stand-in for demos and tests. */
 export class MockSapGateway implements SapGateway {
   readonly mode = 'mock' as const;
-  private rows = seed();
+  private rows: SnapshotRow[];
+  readonly source: 'file' | 'seed';
   private movements: StockMovement[] = [];
   private transNum = 500000;
   private docEntry = 900;
   readonly createdDocuments: (InventoryCountingInput & { docEntry: number })[] = [];
+
+  constructor(dataFile?: string) {
+    const fromFile = loadMockFile(dataFile);
+    this.rows = fromFile ?? seed();
+    this.source = fromFile ? 'file' : 'seed';
+  }
 
   async loadSnapshot(warehouses: string[]) {
     return {
