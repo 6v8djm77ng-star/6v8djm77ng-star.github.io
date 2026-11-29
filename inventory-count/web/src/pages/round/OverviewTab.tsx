@@ -127,7 +127,7 @@ export function OverviewTab({ data }: { data: RoundData }) {
                       {r.itemName}
                     </Typography>
                     <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-                      {r.userName} · {r.warehouse}
+                      מק״ט <bdi>{r.itemCode}</bdi> · {r.userName} · {r.warehouse}
                       {r.zoneName ? ` · ${r.zoneName}` : ''} · {TYPE_HE[r.type]}
                       {r.status === 'cancelled' ? ' · בוטל' : ''}
                     </Typography>

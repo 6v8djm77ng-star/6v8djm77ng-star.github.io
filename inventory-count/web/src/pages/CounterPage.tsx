@@ -526,14 +526,14 @@ function LastSaved({
       <Stack direction="row" spacing={1} alignItems="center">
         <CheckRounded sx={{ color: tokens.success }} />
         <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-          נשמר {num(result.qty)} יח׳ · {result.itemName}
+          נשמר {num(result.qty)} יח׳ · {result.itemName} · מק״ט <bdi>{result.itemCode}</bdi>
         </Typography>
         <Typography variant="body2">{time(result.createdAt)}</Typography>
       </Stack>
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1.5} rowGap={1} sx={{ mt: 1 }}>
         <Typography variant="body2" sx={{ color: 'text.primary' }}>
           SAP <b>{num(result.sapQty)}</b> · {isRecount ? 'חוזרת' : 'נספר'} <b>{num(result.comparedQty)}</b> · הפרש{' '}
-          <Box component="b" sx={{ color: tone }}>{signed(result.comparedQty - result.sapQty)}</Box>
+          <Box component="b" dir="ltr" sx={{ color: tone, unicodeBidi: 'isolate' }}>{signed(result.comparedQty - result.sapQty)}</Box>
         </Typography>
         <ComparisonChip value={result.comparison} />
         <Box sx={{ flex: 1 }} />
@@ -607,7 +607,7 @@ function ItemList({
                     {i.itemName}
                   </Typography>
                   <Typography variant="body2">
-                    {i.itemCode}
+                    מק״ט <bdi>{i.itemCode}</bdi>
                   </Typography>
                 </Box>
                 {i.recountRequested ? (
@@ -813,7 +813,7 @@ function RecentActions({ ctx, user }: { ctx: Ctx; user: User }) {
                       {a.itemName}
                     </Typography>
                     <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-                      {time(a.createdAt)} · {TYPE_HE[a.type]}
+                      מק״ט <bdi>{a.itemCode}</bdi> · {time(a.createdAt)} · {TYPE_HE[a.type]}
                       {isCancelled ? ` · בוטל: ${a.cancelReason}` : ''}
                     </Typography>
                   </Box>
