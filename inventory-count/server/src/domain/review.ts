@@ -27,7 +27,9 @@ export interface ItemRow {
   openRecount: boolean;
 }
 
-export type ItemFilter = 'all' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'approved';
+export type ItemFilter = 'all' | 'counted' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'approved';
+/** code: same SKU in all warehouses side by side. recent: last counted first. */
+export type ItemSort = 'code' | 'recent';
 
 export class ReviewService {
   constructor(
@@ -35,7 +37,7 @@ export class ReviewService {
     private rounds: RoundService,
   ) {}
 
-  items(roundId: number, opts: { filter?: ItemFilter; warehouse?: string; q?: string } = {}): ItemRow[] {
+  items(roundId: number, opts: { filter?: ItemFilter; warehouse?: string; q?: string; sort?: ItemSort } = {}): ItemRow[] {
     this.rounds.get(roundId);
     const rows = this.db
       .prepare(
@@ -61,16 +63,22 @@ export class ReviewService {
          LEFT JOIN agg ON agg.warehouse=s.warehouse AND agg.item_code=s.item_code
          LEFT JOIN approvals ap ON ap.round_id=s.round_id AND ap.warehouse=s.warehouse AND ap.item_code=s.item_code
          WHERE s.round_id=? ${opts.warehouse ? 'AND s.warehouse=?' : ''}
-         ORDER BY s.warehouse, s.item_name`,
+         ORDER BY s.item_code, s.warehouse`,
       )
       .all(...[roundId, roundId, ...(opts.warehouse ? [opts.warehouse] : [])]) as Raw[];
 
     let items = rows
       .filter((r) => r.sap_qty !== 0 || r.counted !== null || r.recounted !== null || r.approved_qty !== null)
       .map(toItem);
+    if (opts.sort === 'recent') {
+      // Last counted first; untouched items keep SKU order after them.
+      items = [...items].sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
+    }
     const q = opts.q?.trim().toLowerCase();
     if (q) items = items.filter((i) => i.itemCode.toLowerCase().includes(q) || i.itemName.toLowerCase().includes(q));
     switch (opts.filter ?? 'all') {
+      case 'counted':
+        return items.filter((i) => i.counted !== null || i.recounted !== null || i.approvedQty !== null);
       case 'diff':
         return items.filter((i) => i.diff !== null && i.diff !== 0);
       case 'not_counted':

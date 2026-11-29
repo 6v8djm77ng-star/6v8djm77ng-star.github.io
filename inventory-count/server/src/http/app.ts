@@ -8,7 +8,7 @@ import type { Db } from '../db/database.js';
 import { CountingService } from '../domain/counting.js';
 import { AppError } from '../domain/errors.js';
 import { REPORTS, ReportService, type ReportType } from '../domain/reports.js';
-import { ReviewService, type ItemFilter } from '../domain/review.js';
+import { ReviewService, type ItemFilter, type ItemSort } from '../domain/review.js';
 import { RoundService, type RoundStatus } from '../domain/rounds.js';
 import { UserService, type User } from '../domain/users.js';
 import type { SapGateway } from '../sap/types.js';
@@ -207,12 +207,13 @@ export async function buildApp(opts: {
   app.get('/api/rounds/:id/items', manager, async (req) => {
     const q = z
       .object({
-        filter: z.enum(['all', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'approved']).default('all'),
+        filter: z.enum(['all', 'counted', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'approved']).default('all'),
+        sort: z.enum(['code', 'recent']).default('code'),
         warehouse: z.string().optional(),
         q: z.string().max(100).optional(),
       })
       .parse(req.query);
-    return { items: s.review.items(roundId(req), { ...q, filter: q.filter as ItemFilter }) };
+    return { items: s.review.items(roundId(req), { ...q, filter: q.filter as ItemFilter, sort: q.sort as ItemSort }) };
   });
   app.get('/api/rounds/:id/items/:warehouse/:itemCode', manager, async (req) => {
     const p = req.params as { warehouse: string; itemCode: string };

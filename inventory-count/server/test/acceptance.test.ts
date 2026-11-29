@@ -311,3 +311,24 @@ describe('phase B: exception photo and printable reports', () => {
     expect((await alice('GET', `/api/rounds/${roundId}/report-data/differences`)).status).toBe(403);
   });
 });
+
+describe('items list: counted filter and sorting (Moti 29/11)', () => {
+  it('"counted" shows only items counted at least once; default sort puts the same SKU in both warehouses together', async () => {
+    await count(alice, 'OIG-1007', 3);
+    await mgr('POST', `/api/rounds/${roundId}/counts`, { id: randomUUID(), itemCode: '1111', qty: 4, warehouse: '15' });
+    const counted = (await mgr('GET', `/api/rounds/${roundId}/items?filter=counted`)).body.items;
+    expect(counted.map((i: { itemCode: string; warehouse: string }) => `${i.itemCode}/${i.warehouse}`)).toEqual(['1111/15', 'OIG-1007/151']);
+
+    const all = (await mgr('GET', `/api/rounds/${roundId}/items`)).body.items as { itemCode: string; warehouse: string }[];
+    const idx = all.findIndex((i) => i.itemCode === '1111');
+    expect([all[idx]!.warehouse, all[idx + 1]!.itemCode, all[idx + 1]!.warehouse]).toEqual(['15', '1111', '151']);
+  });
+
+  it('"recent" puts the last counted item first', async () => {
+    await count(alice, 'OIG-1007', 1);
+    await new Promise((r) => setTimeout(r, 5));
+    await count(alice, 'OIG-1014', 1);
+    const recent = (await mgr('GET', `/api/rounds/${roundId}/items?sort=recent`)).body.items;
+    expect(recent.slice(0, 2).map((i: { itemCode: string }) => i.itemCode)).toEqual(['OIG-1014', 'OIG-1007']);
+  });
+});

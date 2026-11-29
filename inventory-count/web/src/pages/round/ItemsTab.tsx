@@ -33,6 +33,7 @@ import { ItemDrawer } from './ItemDrawer';
 
 const FILTERS = [
   { v: 'all', l: 'הכל' },
+  { v: 'counted', l: 'נספרו' },
   { v: 'diff', l: 'עם הפרש' },
   { v: 'not_counted', l: 'טרם נספרו' },
   { v: 'zero_found', l: 'אפס שנמצא' },
@@ -46,6 +47,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
   const [params, setParams] = useSearchParams();
   const filter = params.get('filter') ?? 'all';
   const warehouse = params.get('wh') ?? '';
+  const sort = params.get('sort') === 'recent' ? 'recent' : 'code';
   const [q, setQ] = useState('');
   const dq = useDebounced(q, 300);
   const [page, setPage] = useState(0);
@@ -54,11 +56,11 @@ export function ItemsTab({ data }: { data: RoundData }) {
   const compact = useMediaQuery(useTheme().breakpoints.down('md'));
 
   const items = useQuery({
-    queryKey: ['items', id, filter, warehouse, dq],
+    queryKey: ['items', id, filter, warehouse, dq, sort],
     queryFn: () =>
       api
         .get<{ items: ItemRow[] }>(
-          `/api/rounds/${id}/items?filter=${filter}${warehouse ? `&warehouse=${warehouse}` : ''}${dq ? `&q=${encodeURIComponent(dq)}` : ''}`,
+          `/api/rounds/${id}/items?filter=${filter}&sort=${sort}${warehouse ? `&warehouse=${warehouse}` : ''}${dq ? `&q=${encodeURIComponent(dq)}` : ''}`,
         )
         .then((r) => r.items),
     placeholderData: (prev) => prev,
@@ -69,7 +71,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
 
   const setParam = (k: string, v: string) => {
     const next = new URLSearchParams(params);
-    if (v && v !== 'all') next.set(k, v);
+    if (v && v !== 'all' && !(k === 'sort' && v === 'code')) next.set(k, v);
     else next.delete(k);
     setParams(next, { replace: true });
     setPage(0);
@@ -110,6 +112,10 @@ export function ItemsTab({ data }: { data: RoundData }) {
               {w}
             </MenuItem>
           ))}
+        </TextField>
+        <TextField select size="small" label="מיון" value={sort} onChange={(e) => setParam('sort', e.target.value)} sx={{ minWidth: 170 }}>
+          <MenuItem value="code">לפי מק״ט</MenuItem>
+          <MenuItem value="recent">ספירה אחרונה קודם</MenuItem>
         </TextField>
         <TextField
           size="small"
