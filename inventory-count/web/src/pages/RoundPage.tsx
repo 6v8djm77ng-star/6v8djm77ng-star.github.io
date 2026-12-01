@@ -13,6 +13,7 @@ import { ItemsTab } from './round/ItemsTab';
 import { ExceptionsTab } from './round/ExceptionsTab';
 import { TeamTab } from './round/TeamTab';
 import { CloseTab } from './round/CloseTab';
+import { ReviewClosePanel } from './round/ReviewClosePanel';
 
 export interface RoundData {
   round: Round;
@@ -77,7 +78,7 @@ export function RoundPage() {
                 השהיה
               </Button>
               <Button variant="contained" startIcon={<FactCheckOutlined />} onClick={() => status.mutate('review')} disabled={status.isPending}>
-                סיום ספירה ומעבר לבקרה
+                סיום ספירה
               </Button>
             </>
           )}
@@ -94,6 +95,7 @@ export function RoundPage() {
         </Stack>
       </Stack>
       {status.error && <Alert severity="error">{status.error instanceof ApiError ? status.error.message : 'הפעולה נכשלה'}</Alert>}
+      <ReviewClosePanel round={round} />
 
       <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
         <Tabs value={tabIndex} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>

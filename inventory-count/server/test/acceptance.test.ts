@@ -332,3 +332,42 @@ describe('items list: counted filter and sorting (Moti 29/11)', () => {
     expect(recent.slice(0, 2).map((i: { itemCode: string }) => i.itemCode)).toEqual(['OIG-1014', 'OIG-1007']);
   });
 });
+
+describe('close and send to SAP in one deliberate action (option B, Moti 30/11)', () => {
+  it('moving to review never sends anything; only the explicit action does', async () => {
+    await count(alice, '1111', 35);
+    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    expect(sap.createdDocuments).toHaveLength(0);
+
+    const check = (await mgr('GET', `/api/rounds/${roundId}/close-check`)).body;
+    expect(check).toMatchObject({ ok: true, lines: 1 });
+    expect(sap.createdDocuments).toHaveLength(0);
+
+    expect((await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: false })).status).toBe(400);
+    const done = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(sap.createdDocuments).toHaveLength(1);
+    expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round).toMatchObject({ status: 'closed' });
+    expect((await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true })).status).toBe(409);
+  });
+
+  it('blocks on open recounts and on SAP movements without acknowledgement; nothing is closed or sent', async () => {
+    await count(alice, '1111', 30);
+    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    await mgr('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: '1111' });
+    const blocked = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.details.blockers[0].code).toBe('OPEN_RECOUNTS');
+
+    await mgr('POST', `/api/rounds/${roundId}/approvals`, { warehouse: '151', itemCode: '1111', qty: 30 });
+    sap.simulateMovement('1111', '151', -1);
+    const frozen = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    expect(frozen.body.error.code).toBe('FREEZE_VIOLATION');
+    expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round.status).toBe('review');
+    expect(sap.createdDocuments).toHaveLength(0);
+
+    const ok = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, acknowledgeMovements: true, note: 'נבדק' });
+    expect(ok.status).toBe(200);
+    expect(sap.createdDocuments[0]!.lines).toEqual([{ itemCode: '1111', warehouse: '151', countedQty: 30 }]);
+  });
+});

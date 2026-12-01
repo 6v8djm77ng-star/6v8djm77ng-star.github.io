@@ -136,7 +136,7 @@ function FreezeAndClose({ round }: { round: Round }) {
           </Stack>
         )}
         {round.status === 'open' || round.status === 'paused' ? (
-          <Alert severity="info">כדי לסגור, קודם מעבירים את הסבב לבקרה (כפתור "סיום ספירה ומעבר לבקרה" למעלה).</Alert>
+          <Alert severity="info">כדי לסגור, לוחצים "סיום ספירה" למעלה. במסך הבקרה יופיע כפתור "סגירה ושליחה ל-SAP".</Alert>
         ) : null}
         {round.status === 'closed' && !round.sapSentAt && (
           <Box>

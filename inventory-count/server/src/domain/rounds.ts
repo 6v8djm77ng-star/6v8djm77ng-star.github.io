@@ -322,6 +322,73 @@ export class RoundService {
     return { lines: lines.length, uncountedWithStock: uncounted, negative };
   }
 
+  /**
+   * Everything that must be true before "close and send to SAP". Read-only: changes nothing.
+   * blockers = must be handled first; warnings = shown, need the user's explicit confirmation.
+   */
+  async closeCheck(roundId: number) {
+    const round = this.get(roundId);
+    const preview = this.sendPreview(roundId);
+    const openRecounts = (
+      this.db
+        .prepare("SELECT COUNT(*) n FROM recount_requests WHERE round_id=? AND status='open'")
+        .get(roundId) as { n: number }
+    ).n;
+    const unapprovedDiffs = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) n FROM snapshot_items s
+           JOIN (SELECT warehouse, item_code, SUM(qty) q FROM count_actions
+                 WHERE round_id=? AND status='saved' AND type IN ('count','correction') GROUP BY warehouse, item_code) c
+             ON c.warehouse=s.warehouse AND c.item_code=s.item_code
+           WHERE s.round_id=? AND c.q <> s.sap_qty
+             AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.round_id=s.round_id AND a.warehouse=s.warehouse AND a.item_code=s.item_code)`,
+        )
+        .get(roundId, roundId) as { n: number }
+    ).n;
+    const freeze = await this.freezeCheck(roundId);
+    const blockers: { code: string; message: string }[] = [];
+    if (round.status !== 'review') blockers.push({ code: 'STATUS', message: 'אפשר לסגור ולשלוח רק סבב שנמצא בבקרה' });
+    if (round.sapSentAt) blockers.push({ code: 'ALREADY_SENT', message: `הסבב כבר נשלח ל-SAP (מסמך ${round.sapDocNum})` });
+    if (openRecounts > 0) blockers.push({ code: 'OPEN_RECOUNTS', message: `${openRecounts} ספירות חוזרות עדיין פתוחות. יש לאשר להן כמות קודם.` });
+    if (preview.negative > 0) blockers.push({ code: 'NEGATIVE', message: `${preview.negative} פריטים עם כמות שלילית. יש לאשר להם כמות קודם.` });
+    if (preview.lines === 0) blockers.push({ code: 'EMPTY', message: 'אין פריטים שנספרו לשליחה' });
+    return {
+      ok: blockers.length === 0,
+      blockers,
+      freeze,
+      lines: preview.lines,
+      uncountedWithStock: preview.uncountedWithStock,
+      unapprovedDiffs,
+      openRecounts,
+    };
+  }
+
+  /**
+   * One deliberate user action: re-runs every check, closes the round, then creates the SAP document.
+   * Never triggered automatically. If anything is not clean, nothing is closed or sent.
+   */
+  async closeAndSend(actor: User, roundId: number, opts: { acknowledgeMovements?: boolean; note?: string; confirmed?: boolean }) {
+    if (!opts.confirmed) throw new AppError('VALIDATION', 'יש לאשר במפורש את הסגירה והשליחה ל-SAP');
+    const check = await this.closeCheck(roundId);
+    if (!check.ok) throw new AppError('CONFLICT', check.blockers.map((b) => b.message).join(' '), check);
+    if (!check.freeze.clean && (!opts.acknowledgeMovements || !opts.note?.trim())) {
+      throw new AppError(
+        'FREEZE_VIOLATION',
+        `נמצאו ${check.freeze.movements.length} תנועות מלאי ב-SAP מאז פתיחת הסבב. יש לבדוק אותן ולאשר עם הסבר.`,
+        check.freeze,
+      );
+    }
+    await this.setStatus(actor, roundId, 'closed', opts);
+    try {
+      return { closed: true, sent: await this.sendToSap(actor, roundId) };
+    } catch (e) {
+      // Round stays closed and unsent; the manager can retry the send from the same screen.
+      if (e instanceof AppError) throw new AppError(e.code, `הסבב נסגר, אבל השליחה ל-SAP נכשלה: ${e.message} אפשר לנסות שוב לשלוח.`);
+      throw e;
+    }
+  }
+
   async sendToSap(actor: User, roundId: number) {
     const round = this.get(roundId);
     if (round.status !== 'closed') throw new AppError('VALIDATION', 'אפשר לשלוח ל-SAP רק סבב סגור');
