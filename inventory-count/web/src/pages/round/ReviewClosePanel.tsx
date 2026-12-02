@@ -7,6 +7,7 @@ import { api, ApiError, type FreezeCheck, type Round } from '../../api/client';
 import { num } from '../../format';
 import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
+import { ZeroingConfirm, type ZeroedItem } from '../../components/ZeroingConfirm';
 
 interface CloseCheck {
   ok: boolean;
@@ -14,6 +15,8 @@ interface CloseCheck {
   freeze: FreezeCheck;
   lines: number;
   uncountedWithStock: number;
+  zeroedUnits: number;
+  zeroedItems: ZeroedItem[];
   unapprovedDiffs: number;
   openRecounts: number;
 }
@@ -26,6 +29,7 @@ export function ReviewClosePanel({ round }: { round: Round }) {
   const qc = useQueryClient();
   const meta = useMeta();
   const [confirmed, setConfirmed] = useState(false);
+  const [confirmZeroing, setConfirmZeroing] = useState(false);
   const [ack, setAck] = useState(false);
   const [note, setNote] = useState('');
   const inReview = round.status === 'review';
@@ -47,14 +51,22 @@ export function ReviewClosePanel({ round }: { round: Round }) {
     mutationFn: () =>
       api.post<{ closed: boolean; sent: { docNum: number; lines: number } }>(`/api/rounds/${round.id}/close-and-send`, {
         confirmed: true,
+        confirmZeroing: confirmZeroing || undefined,
         acknowledgeMovements: ack || undefined,
         note: note || undefined,
       }),
     onSuccess: refresh,
     onError: refresh,
   });
+  const retryPreview = useQuery({
+    queryKey: ['sap-preview', round.id],
+    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; zeroedUnits: number; negative: number }>(`/api/rounds/${round.id}/sap-preview`),
+    enabled: closedUnsent,
+  });
+  const [retryZeroing, setRetryZeroing] = useState(false);
   const retrySend = useMutation({
-    mutationFn: () => api.post<{ docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`),
+    mutationFn: () =>
+      api.post<{ docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`, { confirmZeroing: retryZeroing || undefined }),
     onSuccess: refresh,
   });
 
@@ -67,10 +79,25 @@ export function ReviewClosePanel({ round }: { round: Round }) {
           <Typography sx={{ flex: 1 }}>
             <b>הסבב סגור אבל עדיין לא נשלח ל-SAP.</b> השליחה תתבצע רק כשתלחץ על הכפתור.
           </Typography>
-          <Button variant="contained" startIcon={<SendRounded />} onClick={() => retrySend.mutate()} disabled={retrySend.isPending}>
+          <Button
+            variant="contained"
+            startIcon={<SendRounded />}
+            onClick={() => retrySend.mutate()}
+            disabled={retrySend.isPending || !retryPreview.data || (retryPreview.data.uncountedWithStock > 0 && !retryZeroing)}
+          >
             {retrySend.isPending ? 'שולח…' : 'שליחה ל-SAP'}
           </Button>
         </Stack>
+        {retryPreview.data && retryPreview.data.uncountedWithStock > 0 && (
+          <Box sx={{ mt: 1.5 }}>
+            <ZeroingConfirm
+              count={retryPreview.data.uncountedWithStock}
+              units={retryPreview.data.zeroedUnits}
+              checked={retryZeroing}
+              onChange={setRetryZeroing}
+            />
+          </Box>
+        )}
         {retrySend.error && <Alert severity="error" sx={{ mt: 1.5 }}>{retrySend.error instanceof ApiError ? retrySend.error.message : 'השליחה נכשלה'}</Alert>}
       </Paper>
     );
@@ -78,7 +105,8 @@ export function ReviewClosePanel({ round }: { round: Round }) {
 
   const c = check.data;
   const freezeDirty = c && !c.freeze.clean;
-  const canSend = !!c && c.ok && confirmed && (!freezeDirty || (ack && note.trim().length > 0)) && !closeAndSend.isPending;
+  const zeroingOk = !c || c.uncountedWithStock === 0 || confirmZeroing;
+  const canSend = !!c && c.ok && confirmed && zeroingOk && (!freezeDirty || (ack && note.trim().length > 0)) && !closeAndSend.isPending;
 
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3, borderColor: tokens.accent }}>
@@ -132,11 +160,6 @@ export function ReviewClosePanel({ round }: { round: Round }) {
                 </Button>
               </Alert>
             )}
-            {c.uncountedWithStock > 0 && (
-              <Alert severity="warning">
-                {num(c.uncountedWithStock)} פריטים עם יתרה ב-SAP לא נספרו. הם לא ייכללו במסמך, ו-SAP ישאיר אותם כפי שהם.
-              </Alert>
-            )}
             <Typography sx={{ fontWeight: 600 }}>{num(c.lines)} שורות יישלחו למסמך ספירת המלאי.</Typography>
           </Stack>
         ) : null}
@@ -149,6 +172,16 @@ export function ReviewClosePanel({ round }: { round: Round }) {
             />
             <TextField size="small" label="הסבר (נשמר ביומן)" value={note} onChange={(e) => setNote(e.target.value)} />
           </Stack>
+        )}
+
+        {c && c.ok && (
+          <ZeroingConfirm
+            count={c.uncountedWithStock}
+            units={c.zeroedUnits}
+            items={c.zeroedItems}
+            checked={confirmZeroing}
+            onChange={setConfirmZeroing}
+          />
         )}
 
         {meta?.sapMode === 'mock' && <Alert severity="info">מצב הדגמה: לא ייווצר מסמך ב-SAP אמיתי.</Alert>}

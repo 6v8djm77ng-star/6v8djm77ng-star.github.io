@@ -287,39 +287,53 @@ export class RoundService {
     return this.get(roundId);
   }
 
-  /** Lines that would be written to the SAP Inventory Counting document. */
+  /**
+   * Lines for the SAP Inventory Counting document (decision 02/12, Maly + Izik):
+   * every item counted or approved, plus every item with stock in the snapshot.
+   * An item with stock that was neither counted nor approved goes in at 0 (zeroed in SAP).
+   */
   sapLines(roundId: number) {
     return this.db
       .prepare(
-        `SELECT s.warehouse, s.item_code AS itemCode, s.sap_qty AS sapQty,
-                COALESCE(a.approved_qty, c.counted) AS countedQty
+        `SELECT s.warehouse, s.item_code AS itemCode, s.item_name AS itemName, s.sap_qty AS sapQty,
+                COALESCE(a.approved_qty, c.counted, 0) AS countedQty,
+                CASE WHEN a.approved_qty IS NULL AND c.counted IS NULL THEN 1 ELSE 0 END AS zeroed
          FROM snapshot_items s
          LEFT JOIN (SELECT warehouse, item_code, SUM(qty) AS counted
                     FROM count_actions WHERE round_id=? AND status='saved' AND type IN ('count','correction')
                     GROUP BY warehouse, item_code) c
            ON c.warehouse=s.warehouse AND c.item_code=s.item_code
          LEFT JOIN approvals a ON a.round_id=s.round_id AND a.warehouse=s.warehouse AND a.item_code=s.item_code
-         WHERE s.round_id=? AND (a.approved_qty IS NOT NULL OR c.counted IS NOT NULL)
+         WHERE s.round_id=? AND (a.approved_qty IS NOT NULL OR c.counted IS NOT NULL OR s.sap_qty > 0)
          ORDER BY s.warehouse, s.item_code`,
       )
-      .all(roundId, roundId) as { warehouse: string; itemCode: string; sapQty: number; countedQty: number }[];
+      .all(roundId, roundId) as {
+      warehouse: string;
+      itemCode: string;
+      itemName: string;
+      sapQty: number;
+      countedQty: number;
+      zeroed: number;
+    }[];
   }
 
   sendPreview(roundId: number) {
     const lines = this.sapLines(roundId);
-    const uncounted = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) n FROM snapshot_items s
-           WHERE s.round_id=? AND s.sap_qty > 0
-             AND NOT EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=s.round_id AND c.warehouse=s.warehouse
-                             AND c.item_code=s.item_code AND c.status='saved' AND c.type IN ('count','correction'))
-             AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.round_id=s.round_id AND a.warehouse=s.warehouse AND a.item_code=s.item_code)`,
-        )
-        .get(roundId) as { n: number }
-    ).n;
-    const negative = lines.filter((l) => l.countedQty < 0).length;
-    return { lines: lines.length, uncountedWithStock: uncounted, negative };
+    const zeroed = lines.filter((l) => l.zeroed);
+    return {
+      lines: lines.length,
+      uncountedWithStock: zeroed.length,
+      zeroedUnits: zeroed.reduce((sum, l) => sum + l.sapQty, 0),
+      negative: lines.filter((l) => l.countedQty < 0).length,
+    };
+  }
+
+  /** Items with stock that were not counted and will be zeroed in SAP (for review). */
+  zeroedItems(roundId: number, limit = 500) {
+    return this.sapLines(roundId)
+      .filter((l) => l.zeroed)
+      .slice(0, limit)
+      .map(({ warehouse, itemCode, itemName, sapQty }) => ({ warehouse, itemCode, itemName, sapQty }));
   }
 
   /**
@@ -359,6 +373,8 @@ export class RoundService {
       freeze,
       lines: preview.lines,
       uncountedWithStock: preview.uncountedWithStock,
+      zeroedUnits: preview.zeroedUnits,
+      zeroedItems: this.zeroedItems(roundId),
       unapprovedDiffs,
       openRecounts,
     };
@@ -368,8 +384,13 @@ export class RoundService {
    * One deliberate user action: re-runs every check, closes the round, then creates the SAP document.
    * Never triggered automatically. If anything is not clean, nothing is closed or sent.
    */
-  async closeAndSend(actor: User, roundId: number, opts: { acknowledgeMovements?: boolean; note?: string; confirmed?: boolean }) {
+  async closeAndSend(
+    actor: User,
+    roundId: number,
+    opts: { acknowledgeMovements?: boolean; note?: string; confirmed?: boolean; confirmZeroing?: boolean },
+  ) {
     if (!opts.confirmed) throw new AppError('VALIDATION', 'יש לאשר במפורש את הסגירה והשליחה ל-SAP');
+    this.assertZeroingConfirmed(roundId, opts.confirmZeroing);
     const check = await this.closeCheck(roundId);
     if (!check.ok) throw new AppError('CONFLICT', check.blockers.map((b) => b.message).join(' '), check);
     if (!check.freeze.clean && (!opts.acknowledgeMovements || !opts.note?.trim())) {
@@ -381,7 +402,7 @@ export class RoundService {
     }
     await this.setStatus(actor, roundId, 'closed', opts);
     try {
-      return { closed: true, sent: await this.sendToSap(actor, roundId) };
+      return { closed: true, sent: await this.sendToSap(actor, roundId, { confirmZeroing: opts.confirmZeroing }) };
     } catch (e) {
       // Round stays closed and unsent; the manager can retry the send from the same screen.
       if (e instanceof AppError) throw new AppError(e.code, `הסבב נסגר, אבל השליחה ל-SAP נכשלה: ${e.message} אפשר לנסות שוב לשלוח.`);
@@ -389,12 +410,21 @@ export class RoundService {
     }
   }
 
-  async sendToSap(actor: User, roundId: number) {
+  /** Zeroing stock in SAP is never implicit: it needs its own explicit confirmation. */
+  private assertZeroingConfirmed(roundId: number, confirmZeroing: boolean | undefined) {
+    const n = this.sendPreview(roundId).uncountedWithStock;
+    if (n > 0 && !confirmZeroing) {
+      throw new AppError('VALIDATION', `${n} פריטים עם יתרה לא נספרו ויאופסו ב-SAP. יש לאשר במפורש את האיפוס.`, { uncountedWithStock: n });
+    }
+  }
+
+  async sendToSap(actor: User, roundId: number, opts: { confirmZeroing?: boolean } = {}) {
     const round = this.get(roundId);
     if (round.status !== 'closed') throw new AppError('VALIDATION', 'אפשר לשלוח ל-SAP רק סבב סגור');
     if (round.sapSentAt) throw new AppError('CONFLICT', `הסבב כבר נשלח ל-SAP (מסמך ${round.sapDocNum})`);
+    this.assertZeroingConfirmed(roundId, opts.confirmZeroing);
     const lines = this.sapLines(roundId);
-    if (lines.length === 0) throw new AppError('VALIDATION', 'אין פריטים שנספרו לשליחה');
+    if (lines.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
     if (lines.some((l) => l.countedQty < 0)) {
       throw new AppError('VALIDATION', 'יש פריטים עם כמות שלילית אחרי תיקונים. יש לאשר להם כמות סופית לפני השליחה.');
     }

@@ -213,11 +213,17 @@ describe('review flow and SAP document', () => {
 
     await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'closed' });
     const preview = (await mgr('GET', `/api/rounds/${roundId}/sap-preview`)).body;
-    expect(preview.lines).toBe(1);
-    const sent = await mgr('POST', `/api/rounds/${roundId}/send-to-sap`);
+    expect(preview.uncountedWithStock).toBeGreaterThan(0);
+    expect(preview.lines).toBe(preview.uncountedWithStock + 1);
+    // zeroing must be confirmed explicitly, also on the direct send
+    expect((await mgr('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(400);
+    expect(sap.createdDocuments).toHaveLength(0);
+    const sent = await mgr('POST', `/api/rounds/${roundId}/send-to-sap`, { confirmZeroing: true });
     expect(sent.status).toBe(200);
-    expect(sap.createdDocuments[0]!.lines).toEqual([{ itemCode: '1111', warehouse: '151', countedQty: 14 }]);
-    expect((await mgr('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(409);
+    const doc = sap.createdDocuments[0]!.lines;
+    expect(doc).toContainEqual({ itemCode: '1111', warehouse: '151', countedQty: 14 });
+    expect(doc).toHaveLength(preview.lines);
+    expect((await mgr('POST', `/api/rounds/${roundId}/send-to-sap`, { confirmZeroing: true })).status).toBe(409);
     expect((await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' })).status).toBe(409);
   });
 
@@ -340,34 +346,83 @@ describe('close and send to SAP in one deliberate action (option B, Moti 30/11)'
     expect(sap.createdDocuments).toHaveLength(0);
 
     const check = (await mgr('GET', `/api/rounds/${roundId}/close-check`)).body;
-    expect(check).toMatchObject({ ok: true, lines: 1 });
+    expect(check.ok).toBe(true);
+    expect(check.uncountedWithStock).toBeGreaterThan(0);
     expect(sap.createdDocuments).toHaveLength(0);
 
     expect((await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: false })).status).toBe(400);
-    const done = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    const done = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     expect(sap.createdDocuments).toHaveLength(1);
     expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round).toMatchObject({ status: 'closed' });
-    expect((await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true })).status).toBe(409);
+    expect((await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true })).status).toBe(409);
   });
 
   it('blocks on open recounts and on SAP movements without acknowledgement; nothing is closed or sent', async () => {
     await count(alice, '1111', 30);
     await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
     await mgr('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: '1111' });
-    const blocked = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    const blocked = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
     expect(blocked.status).toBe(409);
     expect(blocked.body.error.details.blockers[0].code).toBe('OPEN_RECOUNTS');
 
     await mgr('POST', `/api/rounds/${roundId}/approvals`, { warehouse: '151', itemCode: '1111', qty: 30 });
     sap.simulateMovement('1111', '151', -1);
-    const frozen = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    const frozen = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
     expect(frozen.body.error.code).toBe('FREEZE_VIOLATION');
     expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round.status).toBe('review');
     expect(sap.createdDocuments).toHaveLength(0);
 
-    const ok = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, acknowledgeMovements: true, note: 'נבדק' });
+    const ok = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, {
+      confirmed: true,
+      confirmZeroing: true,
+      acknowledgeMovements: true,
+      note: 'נבדק',
+    });
     expect(ok.status).toBe(200);
-    expect(sap.createdDocuments[0]!.lines).toEqual([{ itemCode: '1111', warehouse: '151', countedQty: 30 }]);
+    expect(sap.createdDocuments[0]!.lines).toContainEqual({ itemCode: '1111', warehouse: '151', countedQty: 30 });
+  });
+});
+
+describe('uncounted items with stock are zeroed in SAP (decision 02/12, Maly + Izik)', () => {
+  it('the SAP document includes every item with stock; uncounted ones go in at 0, counted ones keep their quantity', async () => {
+    await count(alice, '1111', 33); // 151: SAP 35 -> 33
+    await count(alice, '2222', 8); // 151: SAP 0 -> 8 (counted, no stock)
+    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    const check = (await mgr('GET', `/api/rounds/${roundId}/close-check`)).body;
+    const zeroed = check.zeroedItems as { itemCode: string; warehouse: string; sapQty: number }[];
+    expect(zeroed.length).toBe(check.uncountedWithStock);
+    expect(zeroed.every((z) => z.sapQty > 0)).toBe(true);
+    expect(zeroed.some((z) => z.itemCode === '1111' && z.warehouse === '151')).toBe(false);
+    expect(check.zeroedUnits).toBe(zeroed.reduce((t, z) => t + z.sapQty, 0));
+
+    await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
+    const lines = sap.createdDocuments[0]!.lines;
+    expect(lines).toContainEqual({ itemCode: '1111', warehouse: '151', countedQty: 33 });
+    expect(lines).toContainEqual({ itemCode: '2222', warehouse: '151', countedQty: 8 });
+    for (const z of zeroed) expect(lines).toContainEqual({ itemCode: z.itemCode, warehouse: z.warehouse, countedQty: 0 });
+    // items with no stock that nobody counted are not sent at all
+    expect(lines.some((l) => l.itemCode === '2222' && l.warehouse === '15')).toBe(false);
+  });
+
+  it('without the zeroing confirmation nothing is closed or sent', async () => {
+    await count(alice, '1111', 35);
+    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    const r = await mgr('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true });
+    expect(r.status).toBe(400);
+    expect(r.body.error.message).toMatch(/יאופסו ב-SAP/);
+    expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round.status).toBe('review');
+    expect(sap.createdDocuments).toHaveLength(0);
+  });
+
+  it('close-check is read-only: no status change, no audit entry, no SAP document', async () => {
+    await count(alice, '1111', 35);
+    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    const before = (await mgr('GET', `/api/rounds/${roundId}`)).body.round;
+    const actionsBefore = (await mgr('GET', `/api/rounds/${roundId}/dashboard`)).body.recent.length;
+    for (let i = 0; i < 3; i++) expect((await mgr('GET', `/api/rounds/${roundId}/close-check`)).status).toBe(200);
+    expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round).toEqual(before);
+    expect((await mgr('GET', `/api/rounds/${roundId}/dashboard`)).body.recent.length).toBe(actionsBefore);
+    expect(sap.createdDocuments).toHaveLength(0);
   });
 });

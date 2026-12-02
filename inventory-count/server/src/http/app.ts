@@ -200,11 +200,19 @@ export async function buildApp(opts: {
   });
   app.get('/api/rounds/:id/freeze-check', manager, async (req) => s.rounds.freezeCheck(roundId(req)));
   app.get('/api/rounds/:id/sap-preview', manager, async (req) => s.rounds.sendPreview(roundId(req)));
-  app.post('/api/rounds/:id/send-to-sap', manager, async (req) => s.rounds.sendToSap(u(req), roundId(req)));
+  app.post('/api/rounds/:id/send-to-sap', manager, async (req) => {
+    const body = z.object({ confirmZeroing: z.boolean().optional() }).parse(req.body ?? {});
+    return s.rounds.sendToSap(u(req), roundId(req), body);
+  });
   app.get('/api/rounds/:id/close-check', manager, async (req) => s.rounds.closeCheck(roundId(req)));
   app.post('/api/rounds/:id/close-and-send', manager, async (req) => {
     const body = z
-      .object({ confirmed: z.boolean(), acknowledgeMovements: z.boolean().optional(), note: z.string().max(500).optional() })
+      .object({
+        confirmed: z.boolean(),
+        confirmZeroing: z.boolean().optional(),
+        acknowledgeMovements: z.boolean().optional(),
+        note: z.string().max(500).optional(),
+      })
       .parse(req.body);
     return s.rounds.closeAndSend(u(req), roundId(req), body);
   });

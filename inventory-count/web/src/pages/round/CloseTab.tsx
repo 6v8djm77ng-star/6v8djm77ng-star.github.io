@@ -23,6 +23,7 @@ import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
+import { ZeroingConfirm } from '../../components/ZeroingConfirm';
 
 export function CloseTab({ data }: { data: RoundData }) {
   const { round } = data;
@@ -154,13 +155,16 @@ function SendToSap({ round }: { round: Round }) {
   const qc = useQueryClient();
   const meta = useMeta();
   const [confirm, setConfirm] = useState(false);
+  const [confirmZeroing, setConfirmZeroing] = useState(false);
   const preview = useQuery({
     queryKey: ['sap-preview', round.id],
-    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; negative: number }>(`/api/rounds/${round.id}/sap-preview`),
+    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; zeroedUnits: number; negative: number }>(`/api/rounds/${round.id}/sap-preview`),
     enabled: round.status === 'closed' && !round.sapSentAt,
   });
   const send = useMutation({
-    mutationFn: () => api.post<{ docEntry: number; docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`),
+    mutationFn: () => api.post<{ docEntry: number; docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`, {
+        confirmZeroing: confirmZeroing || undefined,
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['round', round.id] });
       void qc.invalidateQueries({ queryKey: ['rounds'] });
@@ -171,7 +175,7 @@ function SendToSap({ round }: { round: Round }) {
     <Section title="יצירת מסמך ספירת מלאי ב-SAP">
       <Stack spacing={2} sx={{ p: 2 }}>
         <Typography variant="body2">
-          יוצר ב-SAP מסמך ספירת מלאי (Inventory Counting) עם הכמות הסופית לכל פריט: הכמות שאושרה, ואם אין אישור, סך הספירה.
+          יוצר ב-SAP מסמך ספירת מלאי (Inventory Counting) עם הכמות הסופית לכל פריט: הכמות שאושרה, ואם אין אישור, סך הספירה. פריט עם יתרה שלא נספר נשלח בכמות 0.
           המסמך לא משנה מלאי. התאמת המלאי נעשית ב-SAP עצמו, ידנית, ע״י מנהל מורשה.
         </Typography>
         {meta?.sapMode === 'mock' && <Alert severity="warning">מצב הדגמה: שום מסמך לא ייווצר ב-SAP אמיתי.</Alert>}
@@ -188,11 +192,12 @@ function SendToSap({ round }: { round: Round }) {
                 <Typography>
                   <b>{num(preview.data.lines)}</b> שורות יישלחו למסמך.
                 </Typography>
-                {preview.data.uncountedWithStock > 0 && (
-                  <Alert severity="warning">
-                    {num(preview.data.uncountedWithStock)} פריטים עם יתרה ב-SAP לא נספרו ולא אושרו. הם לא ייכללו במסמך, ו-SAP ישאיר אותם כפי שהם.
-                  </Alert>
-                )}
+                <ZeroingConfirm
+                  count={preview.data.uncountedWithStock}
+                  units={preview.data.zeroedUnits}
+                  checked={confirmZeroing}
+                  onChange={setConfirmZeroing}
+                />
                 {preview.data.negative > 0 && (
                   <Alert severity="error">{num(preview.data.negative)} פריטים עם כמות שלילית. יש לאשר להם כמות לפני השליחה.</Alert>
                 )}
@@ -207,7 +212,7 @@ function SendToSap({ round }: { round: Round }) {
               <Button
                 variant="contained"
                 onClick={() => send.mutate()}
-                disabled={!confirm || send.isPending || !preview.data || preview.data.negative > 0 || preview.data.lines === 0}
+                disabled={!confirm || send.isPending || !preview.data || (preview.data.uncountedWithStock > 0 && !confirmZeroing) || preview.data.negative > 0 || preview.data.lines === 0}
               >
                 {send.isPending ? 'יוצר מסמך ב-SAP…' : 'יצירת מסמך ספירה ב-SAP'}
               </Button>
