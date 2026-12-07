@@ -101,17 +101,25 @@ export class CountingService {
         )
         .all(ctx.roundId, ctx.warehouse, limit) as SnapRow[];
     } else {
-      const like = `%${q.replace(/[%_\\]/g, (m) => '\\' + m)}%`;
+      const esc = (t: string) => t.replace(/[%_\\]/g, (m) => '\\' + m);
+      // Every word must appear (in any order) in the code, the description or a barcode (Moti 07/12).
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const tokenSql = tokens
+        .map(() => "(s.item_code LIKE ? ESCAPE '\\' OR s.item_name LIKE ? ESCAPE '\\' OR s.barcodes LIKE ? ESCAPE '\\')")
+        .join(' AND ');
+      const tokenArgs = tokens.flatMap((t) => {
+        const like = `%${esc(t)}%`;
+        return [like, like, like];
+      });
       rows = this.db
         .prepare(
           `SELECT s.* FROM snapshot_items s
-           WHERE s.round_id=? AND s.warehouse=? AND (
-             s.item_code LIKE ? ESCAPE '\\' OR s.item_name LIKE ? ESCAPE '\\' OR s.barcodes LIKE ? ESCAPE '\\')
+           WHERE s.round_id=? AND s.warehouse=? AND ${tokenSql}
            ORDER BY CASE WHEN s.item_code = ? COLLATE NOCASE THEN 0 WHEN s.item_code LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
                     s.item_name
            LIMIT ?`,
         )
-        .all(ctx.roundId, ctx.warehouse, like, like, like, q, `${q.replace(/[%_\\]/g, (m) => '\\' + m)}%`, limit) as SnapRow[];
+        .all(ctx.roundId, ctx.warehouse, ...tokenArgs, q, `${esc(q)}%`, limit) as SnapRow[];
     }
     return rows.map((r) => this.blind(ctx, r));
   }
