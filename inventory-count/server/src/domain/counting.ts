@@ -22,6 +22,10 @@ export interface BlindItem {
   matchedSerial?: string;
   /** Whether that serial was already counted in this round. */
   serialCounted?: boolean;
+  /** Search hits on this item's serials (manufacturer serial shown), with whether each unit was already found. */
+  serials?: { serial: string; found: boolean }[];
+  /** Serial-managed items: how many units (serials) were already found in this round. Never the SAP total. */
+  serialsFound?: number;
 }
 
 export interface CountResult {
@@ -146,11 +150,32 @@ export class CountingService {
           .prepare('SELECT * FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
           .get(ctx.roundId, ctx.warehouse, exact.item_code) as SnapRow | undefined;
         if (item) {
-          return [this.blind(ctx, item, exact), ...rows.filter((r) => r.item_code !== item.item_code).map((r) => this.blind(ctx, r))];
+          return [
+            this.blind(ctx, item, exact, tokens),
+            ...rows.filter((r) => r.item_code !== item.item_code).map((r) => this.blind(ctx, r, undefined, tokens)),
+          ];
         }
       }
+      return rows.map((r) => this.blind(ctx, r, undefined, tokens));
     }
     return rows.map((r) => this.blind(ctx, r));
+  }
+
+  /** The item's serials that contain any searched word, exact match first; capped so the list stays short. */
+  private matchingSerials(ctx: Ctx, itemCode: string, tokens: string[], exact?: SerialRow, max = 5) {
+    const esc = (t: string) => t.replace(/[%_\\]/g, (m) => '\\' + m);
+    const cond = tokens.map(() => "(serial LIKE ? ESCAPE '\\' OR mnf_serial LIKE ? ESCAPE '\\')").join(' OR ');
+    const args = tokens.flatMap((t) => [`%${esc(t)}%`, `%${esc(t)}%`]);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM snapshot_serials WHERE round_id=? AND warehouse=? AND item_code=? AND (${cond})
+         ORDER BY CASE WHEN serial=? THEN 0 ELSE 1 END, COALESCE(mnf_serial, serial) LIMIT ?`,
+      )
+      .all(ctx.roundId, ctx.warehouse, itemCode, ...args, exact?.serial ?? null, max) as SerialRow[];
+    return rows.map((x) => ({
+      serial: x.mnf_serial || x.serial,
+      found: this.serialCounted(ctx.roundId, ctx.warehouse, itemCode, x.serial),
+    }));
   }
 
   /** Exact (case-insensitive) match on the serial number or the manufacturer serial. */
@@ -183,12 +208,14 @@ export class CountingService {
       .get(roundId, warehouse, itemCode, serial, type);
   }
 
-  private blind(ctx: Ctx, r: SnapRow, matched?: SerialRow): BlindItem {
+  private blind(ctx: Ctx, r: SnapRow, matched?: SerialRow, tokens?: string[]): BlindItem {
     const counted = !!this.db
       .prepare(
         "SELECT 1 FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved' AND type IN ('count','correction') LIMIT 1",
       )
       .get(ctx.roundId, r.warehouse, r.item_code);
+    const serialManaged = this.isSerialManaged(ctx.roundId, r.warehouse, r.item_code);
+    const serials = serialManaged && tokens?.length ? this.matchingSerials(ctx, r.item_code, tokens, matched) : [];
     return {
       warehouse: r.warehouse,
       itemCode: r.item_code,
@@ -196,7 +223,19 @@ export class CountingService {
       barcodes: r.barcodes ? r.barcodes.split(' ') : [],
       counted,
       recountRequested: !!this.openRecount(ctx.roundId, r.warehouse, r.item_code),
-      serialManaged: this.isSerialManaged(ctx.roundId, r.warehouse, r.item_code),
+      serialManaged,
+      ...(serialManaged
+        ? {
+            serialsFound: (
+              this.db
+                .prepare(
+                  "SELECT COUNT(DISTINCT serial) n FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND serial IS NOT NULL AND type='count' AND status='saved'",
+                )
+                .get(ctx.roundId, r.warehouse, r.item_code) as { n: number }
+            ).n,
+          }
+        : {}),
+      ...(serials.length ? { serials } : {}),
       ...(matched
         ? {
             matchedSerial: matched.mnf_serial || matched.serial,

@@ -42,6 +42,25 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(digits[0]).toMatchObject({ itemCode: '20230', matchedSerial: '804417' });
   });
 
+  it('search results show the searched serial and whether that unit was found (Moti 07/12 16:19)', async () => {
+    const before = (await call('GET', `/api/rounds/${roundId}/search?q=T4489&warehouse=3`)).body.items;
+    expect(before[0]).toMatchObject({ itemCode: '022205', serials: [{ serial: 'T4489', found: false }], serialsFound: 0 });
+    await count('022205', 1, { serial: 'T4489' });
+    const after = (await call('GET', `/api/rounds/${roundId}/search?q=t4489&warehouse=3`)).body.items;
+    expect(after[0]).toMatchObject({ serials: [{ serial: 'T4489', found: true }], serialsFound: 1 });
+    // Partial: every matching serial of the item, each with its own status.
+    const partial = (await call('GET', `/api/rounds/${roundId}/search?q=T44&warehouse=3`)).body.items;
+    expect(partial[0].serials).toEqual(
+      expect.arrayContaining([
+        { serial: 'T4489', found: true },
+        { serial: 'T4492', found: false },
+      ]),
+    );
+    // A description search lists no serials; the main list stays as it was.
+    const byName = (await call('GET', `/api/rounds/${roundId}/search?q=${encodeURIComponent('כירת')}&warehouse=3`)).body.items;
+    expect(byName.every((i: { serials?: unknown }) => !i.serials)).toBe(true);
+  });
+
   it('each serial counts as one unit, once; totals add up per item', async () => {
     const a = await count('20216', 1, { serial: 'M1190' });
     expect(a.status).toBe(200);

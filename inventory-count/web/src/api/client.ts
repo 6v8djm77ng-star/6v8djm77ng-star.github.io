@@ -97,6 +97,8 @@ export interface BlindItem {
   serialManaged: boolean;
   matchedSerial?: string;
   serialCounted?: boolean;
+  serials?: { serial: string; found: boolean }[];
+  serialsFound?: number;
 }
 export interface CountResult {
   actionId: string;

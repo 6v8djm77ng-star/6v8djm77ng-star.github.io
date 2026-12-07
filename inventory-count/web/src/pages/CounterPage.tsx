@@ -163,6 +163,30 @@ function CountWorkspace({
     setQuery('');
   };
 
+  const afterSave = (result: CountResult) => {
+    setLast(result);
+    setPanel({ kind: 'idle' });
+    setQuery('');
+    void qc.invalidateQueries({ queryKey: ['my-actions', ctx.roundId] });
+    void qc.invalidateQueries({ queryKey: ['my-assignment'] });
+    void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] });
+    focusScan();
+  };
+
+  // One tap from the search results: a serial found on the shelf counts as one unit (Moti 07/12).
+  const quickFound = useMutation({
+    mutationFn: (v: { itemCode: string; serial: string; id: string }) =>
+      api.post<{ result: CountResult }>(`${base}/counts`, {
+        id: v.id,
+        itemCode: v.itemCode,
+        qty: 1,
+        serial: v.serial,
+        ...(user.role === 'manager' ? { warehouse: ctx.warehouse } : {}),
+      }),
+    onSuccess: (r) => afterSave(r.result),
+    onError: () => void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] }),
+  });
+
   const onScan = (e: FormEvent) => {
     e.preventDefault();
     void lookupCode(query.trim());
@@ -347,16 +371,8 @@ function CountWorkspace({
             disabled={!!blocked || (ctx.status === 'review' && !panel.item.recountRequested)}
             warehouseParam={user.role === 'manager' ? ctx.warehouse : undefined}
             onCancel={() => (setPanel({ kind: 'idle' }), focusScan())}
-            onSaved={(result) => {
-              // Straight back to scanning the next item; the result stays visible in a compact strip.
-              setLast(result);
-              setPanel({ kind: 'idle' });
-              setQuery('');
-              void qc.invalidateQueries({ queryKey: ['my-actions', ctx.roundId] });
-              void qc.invalidateQueries({ queryKey: ['my-assignment'] });
-              void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] });
-              focusScan();
-            }}
+            // Straight back to scanning the next item; the result stays visible in a compact strip.
+            onSaved={afterSave}
           />
         )}
 
@@ -370,6 +386,11 @@ function CountWorkspace({
           />
         )}
 
+        {panel.kind === 'idle' && quickFound.error && (
+          <Alert severity="error" onClose={() => quickFound.reset()}>
+            {quickFound.error instanceof ApiError ? quickFound.error.message : 'השמירה נכשלה'}
+          </Alert>
+        )}
         {panel.kind === 'idle' && !notFound && (
           <ItemList
             title={dq ? `תוצאות עבור "${dq}"` : 'פריטים במחסן'}
@@ -379,6 +400,9 @@ function CountWorkspace({
             onPick={select}
             onException={dq ? () => setPanel({ kind: 'exception', code: dq }) : undefined}
             canException={ctx.status === 'open'}
+            canFound={(i) => online && !blocked && (ctx.status !== 'review' || i.recountRequested)}
+            pendingSerial={quickFound.isPending ? quickFound.variables?.serial : undefined}
+            onFound={(i, serial) => quickFound.mutate({ itemCode: i.itemCode, serial, id: uuid() })}
           />
         )}
       </Stack>
@@ -599,6 +623,9 @@ function ItemList({
   onPick,
   onException,
   canException,
+  canFound,
+  pendingSerial,
+  onFound,
 }: {
   title: string;
   hint?: string;
@@ -607,6 +634,9 @@ function ItemList({
   onPick: (i: BlindItem) => void;
   onException?: () => void;
   canException: boolean;
+  canFound: (i: BlindItem) => boolean;
+  pendingSerial?: string;
+  onFound: (i: BlindItem, serial: string) => void;
 }) {
   return (
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
@@ -648,10 +678,60 @@ function ItemList({
                 </Box>
                 {i.recountRequested ? (
                   <Chip size="small" label="ספירה חוזרת" sx={{ bgcolor: tokens.warningTint, color: tokens.warning }} />
+                ) : i.serialManaged ? (
+                  i.serialsFound ? (
+                    <Chip size="small" label={`נמצאו ${num(i.serialsFound)} יח׳`} sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />
+                  ) : null
                 ) : i.counted ? (
                   <Chip size="small" label="נספר" sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />
                 ) : null}
               </ButtonBase>
+              {i.serials && i.serials.length > 0 && (
+                <Stack component="ul" spacing={1} sx={{ listStyle: 'none', m: 0, px: 2, pb: 1.5, pt: 0 }}>
+                  {i.serials.map((s) => (
+                    <Stack
+                      component="li"
+                      key={s.serial}
+                      direction="row"
+                      alignItems="center"
+                      spacing={1.5}
+                      sx={{
+                        px: 1.5,
+                        py: 1,
+                        borderRadius: 2,
+                        bgcolor: s.found ? tokens.accentTint : tokens.panel,
+                        border: `1px solid ${s.found ? 'transparent' : tokens.line}`,
+                      }}
+                    >
+                      <Typography sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>מס״ד</Typography>
+                      <Typography component="bdi" dir="ltr" sx={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '0.02em' }}>
+                        {s.serial}
+                      </Typography>
+                      <Box sx={{ marginInlineStart: 'auto !important' }}>
+                        {s.found ? (
+                          <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: tokens.accent, fontWeight: 600 }}>
+                            <CheckRounded fontSize="small" />
+                            <span>נמצא</span>
+                          </Stack>
+                        ) : canFound(i) ? (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            disabled={!!pendingSerial}
+                            startIcon={pendingSerial === s.serial ? <CircularProgress size={16} color="inherit" /> : <CheckRounded />}
+                            onClick={() => onFound(i, s.serial)}
+                            sx={{ minHeight: 40 }}
+                          >
+                            נמצא
+                          </Button>
+                        ) : (
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>טרם נמצא</Typography>
+                        )}
+                      </Box>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
             </Box>
           ))}
         </Box>
