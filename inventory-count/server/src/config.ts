@@ -8,6 +8,10 @@ const bool = z
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(8080),
   HOST: z.string().default('0.0.0.0'),
+  // Optional HTTPS listener (camera needs a secure context). All three must be set; empty = off.
+  HTTPS_PORT: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().positive().optional()),
+  TLS_CERT_FILE: z.string().optional(),
+  TLS_KEY_FILE: z.string().optional(),
   DB_PATH: z.string().default('./data/inventory.db'),
   COOKIE_SECURE: bool,
   BOOTSTRAP_ADMIN_USERNAME: z.string().default('admin'),

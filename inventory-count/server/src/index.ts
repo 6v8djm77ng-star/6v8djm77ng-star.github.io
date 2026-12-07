@@ -6,6 +6,7 @@ import { loadDotEnv } from './env.js';
 import { openDatabase } from './db/database.js';
 import { buildApp, createServices } from './http/app.js';
 import { createSapGateway } from './sap/index.js';
+import { startHttps } from './https.js';
 
 loadDotEnv();
 const cfg = loadConfig();
@@ -27,6 +28,13 @@ const app = await buildApp({
 });
 
 await app.listen({ port: cfg.PORT, host: cfg.HOST });
+await startHttps(app, {
+  port: cfg.HTTPS_PORT,
+  host: cfg.HOST,
+  certFile: cfg.TLS_CERT_FILE,
+  keyFile: cfg.TLS_KEY_FILE,
+  baseDir: process.cwd(),
+});
 app.log.info(`SAP mode: ${cfg.SAP_MODE}`);
 if ('source' in sap) app.log.info(`Demo items source: ${(sap as { source: string }).source === 'file' ? resolve(cfg.MOCK_DATA_PATH) : 'built-in sample data'}`);
 
