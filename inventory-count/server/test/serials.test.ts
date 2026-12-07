@@ -74,4 +74,23 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(done.status).toBe(200);
     expect(sap.createdDocuments[0]!.lines).toContainEqual({ itemCode: '022205', warehouse: '3', countedQty: 1 });
   });
+
+  it('manager sees expected serials per item; the serial report lists missing, extra and found', async () => {
+    await count('20216', 1, { serial: 'M1190' });
+    await call('POST', `/api/rounds/${roundId}/exceptions`, {
+      id: randomUUID(), warehouse: '3', code: 'T9999', description: 'כירה עם מס"ד שלא קיים', qty: 1,
+    });
+    const h = (await call('GET', `/api/rounds/${roundId}/items/3/20216`)).body;
+    expect(h.serials).toHaveLength(6);
+    expect(h.serials.filter((x: { found: boolean }) => x.found).map((x: { mnfSerial: string }) => x.mnfSerial)).toEqual(['M1190']);
+    expect(h.actions[0].serial).toBe('M1190');
+    const rep = (await call('GET', `/api/rounds/${roundId}/report-data/serials`)).body;
+    const [missing, extra, found] = rep.sections;
+    expect(missing.rows.some((r: { mnf: string }) => r.mnf === 'M1193')).toBe(true);
+    expect(missing.rows.some((r: { mnf: string }) => r.mnf === 'M1190')).toBe(false);
+    expect(extra.rows.map((r: { code: string }) => r.code)).toEqual(['T9999']);
+    expect(found.rows.map((r: { mnf: string }) => r.mnf)).toEqual(['M1190']);
+    const xlsx = await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/reports/serials`, headers: { cookie } });
+    expect(xlsx.statusCode).toBe(200);
+  });
 });

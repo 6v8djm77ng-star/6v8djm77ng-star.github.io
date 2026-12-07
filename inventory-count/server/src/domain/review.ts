@@ -183,6 +183,8 @@ export class ReviewService {
     const actions = this.db
       .prepare(
         `SELECT c.id, c.qty, c.type, c.status, c.note, c.cancel_reason AS cancelReason, c.created_at AS createdAt,
+                COALESCE((SELECT NULLIF(x.mnf_serial,'') FROM snapshot_serials x WHERE x.round_id=c.round_id AND x.warehouse=c.warehouse
+                          AND x.item_code=c.item_code AND x.serial=c.serial), c.serial) AS serial,
                 u.display_name AS userName, z.name AS zoneName, cu.display_name AS cancelledBy
          FROM count_actions c JOIN users u ON u.id=c.user_id
          LEFT JOIN zones z ON z.id=c.zone_id LEFT JOIN users cu ON cu.id=c.cancelled_by
@@ -202,9 +204,19 @@ export class ReviewService {
          FROM approvals a JOIN users u ON u.id=a.approved_by WHERE a.round_id=? AND a.warehouse=? AND a.item_code=?`,
       )
       .get(roundId, warehouse, itemCode);
+    // Expected serials (managers only: this endpoint is manager-only, counters stay blind).
+    const serials = this.db
+      .prepare(
+        `SELECT COALESCE(NULLIF(x.mnf_serial,''), x.serial) AS mnfSerial, x.serial,
+                EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse AND c.item_code=x.item_code
+                        AND c.serial=x.serial AND c.status='saved' AND c.type IN ('count','recount')) AS found
+         FROM snapshot_serials x WHERE x.round_id=? AND x.warehouse=? AND x.item_code=? ORDER BY found, mnfSerial`,
+      )
+      .all(roundId, warehouse, itemCode) as { mnfSerial: string; serial: string; found: number }[];
     return {
       warehouse,
       itemCode,
+      serials: serials.map((x) => ({ ...x, found: !!x.found })),
       itemName: snap.item_name,
       barcodes: snap.barcodes ? snap.barcodes.split(' ') : [],
       sapQty: snap.sap_qty,

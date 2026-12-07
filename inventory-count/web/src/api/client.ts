@@ -184,7 +184,8 @@ export interface ItemHistory {
   barcodes: string[];
   sapQty: number;
   summary: ItemRow | null;
-  actions: { id: string; qty: number; type: string; status: string; note: string | null; cancelReason: string | null; createdAt: string; userName: string; zoneName: string | null; cancelledBy: string | null }[];
+  serials: { mnfSerial: string; serial: string; found: boolean }[];
+  actions: { id: string; qty: number; serial?: string | null; type: string; status: string; note: string | null; cancelReason: string | null; createdAt: string; userName: string; zoneName: string | null; cancelledBy: string | null }[];
   recounts: { id: number; note: string | null; status: string; createdAt: string; createdBy: string; assignedTo: string | null }[];
   approval: { approvedQty: number; note: string | null; approvedAt: string; approvedBy: string } | null;
 }

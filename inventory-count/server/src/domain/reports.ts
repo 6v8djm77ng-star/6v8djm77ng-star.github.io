@@ -15,6 +15,7 @@ export const REPORTS = {
   multi_zone: 'מק"טים ביותר מאזור',
   recounts: 'ספירות חוזרות',
   actions: 'יומן פעולות מלא',
+  serials: 'מספרים סידוריים: חסרים ועודפים',
 } as const;
 export type ReportType = keyof typeof REPORTS;
 
@@ -175,10 +176,60 @@ export class ReportService {
         ];
         break;
       }
+      case 'serials': {
+        // Expected (in SAP at snapshot) vs found, per serial. Extra = typed but not in SAP -> reported as exception items.
+        const expected = this.db
+          .prepare(
+            `SELECT x.warehouse, x.item_code, s.item_name, COALESCE(NULLIF(x.mnf_serial,''), x.serial) AS mnf, x.serial,
+                    (SELECT u.display_name || ' · ' || c.created_at FROM count_actions c JOIN users u ON u.id=c.user_id
+                     WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse AND c.item_code=x.item_code AND c.serial=x.serial
+                       AND c.status='saved' AND c.type IN ('count','recount') ORDER BY c.created_at LIMIT 1) AS found
+             FROM snapshot_serials x
+             JOIN snapshot_items s ON s.round_id=x.round_id AND s.warehouse=x.warehouse AND s.item_code=x.item_code
+             WHERE x.round_id=? ORDER BY (found IS NOT NULL), x.warehouse, x.item_code, mnf`,
+          )
+          .all(roundId) as Record<string, string | null>[];
+        const cols = [
+          t('מחסן', 'warehouse', 8),
+          t('מק"ט', 'item_code', 14),
+          t('תיאור', 'item_name', 34),
+          t('מס"ד יצרן', 'mnf', 16),
+          t('מס"ד מערכת', 'serial', 18),
+          t('סטטוס', 'statusHe', 10),
+          t('נמצא ע"י / מתי', 'foundHe', 26),
+        ];
+        const toRow = (r: Record<string, string | null>) => ({
+          ...r,
+          statusHe: r.found ? 'נמצא' : 'חסר',
+          foundHe: r.found ? r.found.replace(/ · (.+)$/, (_m, d: string) => ` · ${fmtDate(d)}`) : '',
+        });
+        const extra = (this.review.exceptions(roundId) as Record<string, unknown>[]).filter((e) => {
+          const code = String(e.code ?? '').trim();
+          return code && !this.db.prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND item_code=? LIMIT 1').get(roundId, code);
+        });
+        sections = [
+          { name: 'חסרים (ב-SAP ולא נמצאו)', columns: cols, rows: expected.filter((r) => !r.found).map(toRow) },
+          {
+            name: 'עודפים (נמצאו ולא קיימים ב-SAP)',
+            columns: [t('מחסן', 'warehouse', 8), t('מס"ד / קוד שהוקלד', 'code', 18), t('תיאור', 'description', 36), t('סופר', 'userName', 16), t('דווח', 'createdAt', 18)],
+            rows: extra.map((e) => ({
+              warehouse: e.warehouse as string,
+              code: (e.code as string) ?? '',
+              description: e.description as string,
+              userName: e.userName as string,
+              createdAt: fmtDate(e.createdAt as string),
+            })),
+          },
+          { name: 'נמצאו', columns: cols, rows: expected.filter((r) => r.found).map(toRow) },
+        ];
+        break;
+      }
       case 'actions': {
         const rows = this.db
           .prepare(
-            `SELECT c.created_at, c.warehouse, c.item_code, s.item_name, c.qty, c.type, c.status, c.note, c.cancel_reason,
+            `SELECT c.created_at, c.warehouse, c.item_code, s.item_name, c.qty,
+                    COALESCE((SELECT NULLIF(x.mnf_serial,'') FROM snapshot_serials x WHERE x.round_id=c.round_id AND x.warehouse=c.warehouse
+                              AND x.item_code=c.item_code AND x.serial=c.serial), c.serial) AS serial, c.type, c.status, c.note, c.cancel_reason,
                     u.display_name AS user_name, z.name AS zone_name
              FROM count_actions c JOIN users u ON u.id=c.user_id
              JOIN snapshot_items s ON s.round_id=c.round_id AND s.warehouse=c.warehouse AND s.item_code=c.item_code
@@ -194,6 +245,7 @@ export class ReportService {
               t('מק"ט', 'item_code', 16),
               t('תיאור', 'item_name', 34),
               n('כמות', 'qty', 8),
+              t('מס"ד', 'serial', 16),
               t('סוג', 'typeHe', 12),
               t('סטטוס', 'statusHe', 10),
               t('סופר', 'user_name', 16),

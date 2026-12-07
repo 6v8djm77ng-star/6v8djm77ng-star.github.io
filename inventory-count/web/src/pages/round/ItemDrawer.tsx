@@ -16,8 +16,10 @@ import {
   TableRow,
   TextField,
   Typography,
+  Chip,
 } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
+import CheckRounded from '@mui/icons-material/CheckRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type ItemHistory } from '../../api/client';
 import { ComparisonChip, Field, ItemStateChip } from '../../components/ui';
@@ -127,6 +129,25 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
               </Box>
             </Box>
 
+            {h.data.serials.length > 0 && (
+              <Box>
+                <Typography variant="h4" sx={{ mb: 1 }}>
+                  מספרים סידוריים · נמצאו {num(h.data.serials.filter((x) => x.found).length)} מתוך {num(h.data.serials.length)}
+                </Typography>
+                <Stack direction="row" flexWrap="wrap" useFlexGap gap={1}>
+                  {h.data.serials.map((x) => (
+                    <Chip
+                      key={x.serial}
+                      label={<bdi>{x.mnfSerial}</bdi>}
+                      title={x.serial !== x.mnfSerial ? `מס״ד מערכת: ${x.serial}` : undefined}
+                      sx={x.found ? { bgcolor: tokens.successTint, color: tokens.success } : { bgcolor: tokens.dangerTint, color: tokens.danger }}
+                      icon={x.found ? <CheckRounded /> : undefined}
+                    />
+                  ))}
+                </Stack>
+              </Box>
+            )}
+
             <Box>
               <Typography variant="h4" sx={{ mb: 1 }}>היסטוריית ספירות</Typography>
               {h.data.actions.length === 0 ? (
@@ -151,6 +172,11 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
                           <TableCell>{a.zoneName ?? '—'}</TableCell>
                           <TableCell>
                             {TYPE_HE[a.type]}
+                            {a.serial && (
+                              <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+                                מס״ד <bdi>{a.serial}</bdi>
+                              </Typography>
+                            )}
                             {a.status === 'cancelled' && (
                               <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
                                 בוטל ע״י {a.cancelledBy}: {a.cancelReason}
