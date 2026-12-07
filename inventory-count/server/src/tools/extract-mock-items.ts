@@ -12,6 +12,7 @@
 import sql from 'mssql';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { groupSerials, serialsQuery } from '../sap/serials-sql.js';
 import { loadDotEnv } from '../env.js';
 
 loadDotEnv();
@@ -85,8 +86,11 @@ try {
       if (!extra.has(k)) extra.set(k, new Set());
       if (b.BcdCode) extra.get(k)!.add(String(b.BcdCode).trim());
     }
+    // READ-ONLY: serials of serial-managed items (warehouse 3)
+    const serials = groupSerials((await req.query(serialsQuery(whList, grpFilter))).recordset);
     const items = (sets[0] ?? []).map((x) => {
       const code = String(x.ItemCode);
+      const ser = serials.get(`${String(x.WhsCode)}|${code}`);
       const bc = new Set(extra.get(code) ?? []);
       if (x.CodeBars) bc.add(String(x.CodeBars).trim());
       return {
@@ -95,15 +99,17 @@ try {
         itemName: String(x.ItemName ?? '').trim(),
         barcodes: [...bc].filter(Boolean),
         onHand: Number(x.OnHand ?? 0),
+        ...(ser?.length ? { serials: ser } : {}),
       };
     });
+    const serialCount = items.reduce((t, i) => t + (i.serials?.length ?? 0), 0);
     if (items.length === 0) throw new Error('No items matched. Check --groups / --warehouses.');
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, JSON.stringify({ extractedAt: new Date().toISOString(), warehouses, groups, items }, null, 1), 'utf8');
 
     const perWh = warehouses.map((w) => `${w}: ${items.filter((i) => i.warehouse === w).length}`).join(', ');
     const longest = [...new Map(items.map((i) => [i.itemCode, i])).values()].sort((a, b) => b.itemName.length - a.itemName.length).slice(0, 5);
-    console.log(`Wrote ${items.length} rows (${perWh}) to ${out}`);
+    console.log(`Wrote ${items.length} rows (${perWh}), ${serialCount} serial numbers, to ${out}`);
     console.log('Longest descriptions:');
     longest.forEach((i) => console.log(`  ${i.itemName.length} chars  ${i.itemCode}  ${i.itemName}`));
     console.log('Restart the server, then open a NEW round: the snapshot is taken when a round opens.');

@@ -163,6 +163,22 @@ const migrations: string[] = [
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   );
   `,
+  // v3: serial-managed items (warehouse 3). Each serial is one unit; counted at most once per round.
+  `
+  CREATE TABLE snapshot_serials (
+    round_id   INTEGER NOT NULL REFERENCES rounds(id),
+    warehouse  TEXT NOT NULL,
+    item_code  TEXT NOT NULL,
+    serial     TEXT NOT NULL,
+    mnf_serial TEXT,
+    PRIMARY KEY (round_id, warehouse, item_code, serial)
+  );
+  CREATE INDEX ix_serial ON snapshot_serials(round_id, warehouse, serial COLLATE NOCASE);
+  CREATE INDEX ix_serial_mnf ON snapshot_serials(round_id, warehouse, mnf_serial COLLATE NOCASE);
+  ALTER TABLE count_actions ADD COLUMN serial TEXT;
+  CREATE UNIQUE INDEX ux_action_serial ON count_actions(round_id, warehouse, item_code, serial, type)
+    WHERE serial IS NOT NULL AND status = 'saved';
+  `,
 ];
 
 export function openDatabase(path: string): Db {

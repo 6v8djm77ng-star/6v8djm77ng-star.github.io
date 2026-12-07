@@ -94,6 +94,9 @@ export interface BlindItem {
   barcodes: string[];
   counted: boolean;
   recountRequested: boolean;
+  serialManaged: boolean;
+  matchedSerial?: string;
+  serialCounted?: boolean;
 }
 export interface CountResult {
   actionId: string;
@@ -109,12 +112,14 @@ export interface CountResult {
   comparison: Comparison;
   createdAt: string;
   duplicate: boolean;
+  serial: string | null;
 }
 export interface MyAction {
   id: string;
   warehouse: string;
   itemCode: string;
   itemName: string;
+  serial?: string | null;
   qty: number;
   type: 'count' | 'recount' | 'correction';
   status: 'saved' | 'cancelled';

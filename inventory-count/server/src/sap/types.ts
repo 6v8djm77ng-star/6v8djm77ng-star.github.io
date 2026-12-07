@@ -4,6 +4,14 @@ export interface SnapshotRow {
   itemName: string;
   barcodes: string[];
   onHand: number;
+  /** Serial-managed items: the serials in stock in this warehouse (each is 1 unit). */
+  serials?: SerialNo[];
+}
+
+/** SAP OSRN: DistNumber = serial number, MnfSerial = manufacturer serial ("מס"ד יצרן"). Either may be typed. */
+export interface SerialNo {
+  serial: string;
+  mnfSerial?: string | null;
 }
 
 export interface StockMovement {

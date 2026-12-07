@@ -16,6 +16,12 @@ export interface BlindItem {
   barcodes: string[];
   counted: boolean;
   recountRequested: boolean;
+  /** Serial-managed (warehouse 3): counted one serial at a time, 1 unit each. */
+  serialManaged: boolean;
+  /** Set when the item was found by typing/scanning one of its serials. */
+  matchedSerial?: string;
+  /** Whether that serial was already counted in this round. */
+  serialCounted?: boolean;
 }
 
 export interface CountResult {
@@ -32,6 +38,7 @@ export interface CountResult {
   comparison: Comparison;
   createdAt: string;
   duplicate: boolean;
+  serial: string | null;
 }
 
 const MAX_QTY = 1_000_000;
@@ -70,6 +77,14 @@ export class CountingService {
   lookup(ctx: Ctx, code: string): BlindItem | null {
     const c = code.trim();
     if (!c) return null;
+    // A serial identifies exactly one unit, so it wins over an item code with the same text.
+    const bySerial = this.findSerial(ctx, c);
+    if (bySerial) {
+      const item = this.db
+        .prepare('SELECT * FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
+        .get(ctx.roundId, ctx.warehouse, bySerial.item_code) as SnapRow | undefined;
+      if (item) return this.blind(ctx, item, bySerial);
+    }
     const row = this.db
       .prepare(
         `SELECT s.* FROM snapshot_items s
@@ -105,11 +120,15 @@ export class CountingService {
       // Every word must appear (in any order) in the code, the description or a barcode (Moti 07/12).
       const tokens = q.split(/\s+/).filter(Boolean);
       const tokenSql = tokens
-        .map(() => "(s.item_code LIKE ? ESCAPE '\\' OR s.item_name LIKE ? ESCAPE '\\' OR s.barcodes LIKE ? ESCAPE '\\')")
+        .map(
+          () => `(s.item_code LIKE ? ESCAPE '\\' OR s.item_name LIKE ? ESCAPE '\\' OR s.barcodes LIKE ? ESCAPE '\\'
+                  OR EXISTS (SELECT 1 FROM snapshot_serials x WHERE x.round_id=s.round_id AND x.warehouse=s.warehouse
+                             AND x.item_code=s.item_code AND (x.serial LIKE ? ESCAPE '\\' OR x.mnf_serial LIKE ? ESCAPE '\\')))`,
+        )
         .join(' AND ');
       const tokenArgs = tokens.flatMap((t) => {
         const like = `%${esc(t)}%`;
-        return [like, like, like];
+        return [like, like, like, like, like];
       });
       rows = this.db
         .prepare(
@@ -120,11 +139,51 @@ export class CountingService {
            LIMIT ?`,
         )
         .all(ctx.roundId, ctx.warehouse, ...tokenArgs, q, `${esc(q)}%`, limit) as SnapRow[];
+      // Typed a full serial: that unit's item goes first, marked with the serial.
+      const exact = this.findSerial(ctx, q);
+      if (exact) {
+        const item = this.db
+          .prepare('SELECT * FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
+          .get(ctx.roundId, ctx.warehouse, exact.item_code) as SnapRow | undefined;
+        if (item) {
+          return [this.blind(ctx, item, exact), ...rows.filter((r) => r.item_code !== item.item_code).map((r) => this.blind(ctx, r))];
+        }
+      }
     }
     return rows.map((r) => this.blind(ctx, r));
   }
 
-  private blind(ctx: Ctx, r: SnapRow): BlindItem {
+  /** Exact (case-insensitive) match on the serial number or the manufacturer serial. */
+  private findSerial(ctx: Ctx, text: string, itemCode?: string) {
+    const t = text.trim();
+    if (!t) return undefined;
+    return this.db
+      .prepare(
+        `SELECT * FROM snapshot_serials
+         WHERE round_id=? AND warehouse=? AND (? IS NULL OR item_code=?)
+           AND (serial = ? COLLATE NOCASE OR mnf_serial = ? COLLATE NOCASE)
+         ORDER BY CASE WHEN mnf_serial = ? COLLATE NOCASE THEN 0 ELSE 1 END
+         LIMIT 1`,
+      )
+      .get(ctx.roundId, ctx.warehouse, itemCode ?? null, itemCode ?? null, t, t, t) as SerialRow | undefined;
+  }
+
+  private isSerialManaged(roundId: number, warehouse: string, itemCode: string) {
+    return !!this.db
+      .prepare('SELECT 1 FROM snapshot_serials WHERE round_id=? AND warehouse=? AND item_code=? LIMIT 1')
+      .get(roundId, warehouse, itemCode);
+  }
+
+  /** A serial is counted once per round, and (separately) once more in a recount. */
+  private serialCounted(roundId: number, warehouse: string, itemCode: string, serial: string, type: 'count' | 'recount' = 'count') {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND serial=? AND type=? AND status='saved' LIMIT 1",
+      )
+      .get(roundId, warehouse, itemCode, serial, type);
+  }
+
+  private blind(ctx: Ctx, r: SnapRow, matched?: SerialRow): BlindItem {
     const counted = !!this.db
       .prepare(
         "SELECT 1 FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved' AND type IN ('count','correction') LIMIT 1",
@@ -137,6 +196,13 @@ export class CountingService {
       barcodes: r.barcodes ? r.barcodes.split(' ') : [],
       counted,
       recountRequested: !!this.openRecount(ctx.roundId, r.warehouse, r.item_code),
+      serialManaged: this.isSerialManaged(ctx.roundId, r.warehouse, r.item_code),
+      ...(matched
+        ? {
+            matchedSerial: matched.mnf_serial || matched.serial,
+            serialCounted: this.serialCounted(ctx.roundId, r.warehouse, r.item_code, matched.serial),
+          }
+        : {}),
     };
   }
 
@@ -155,7 +221,7 @@ export class CountingService {
   record(
     user: User,
     roundId: number,
-    input: { id: string; warehouse?: string; itemCode: string; qty: number; correction?: boolean; note?: string },
+    input: { id: string; warehouse?: string; itemCode: string; qty: number; correction?: boolean; note?: string; serial?: string },
   ): CountResult {
     if (!UUID.test(input.id)) throw new AppError('VALIDATION', 'מזהה פעולה לא תקין');
 
@@ -193,6 +259,25 @@ export class CountingService {
       type = 'recount';
     }
 
+    // Serial-managed items: every count is one specific unit (Moti 07/12).
+    let serial: string | null = null;
+    const serialManaged = this.isSerialManaged(roundId, ctx.warehouse, input.itemCode);
+    if (input.serial?.trim()) {
+      if (!serialManaged) throw new AppError('VALIDATION', 'לפריט הזה אין מספרים סידוריים ב-SAP');
+      if (type === 'correction') throw new AppError('VALIDATION', 'בתיקון לא מציינים מס"ד');
+      const found = this.findSerial(ctx, input.serial, input.itemCode);
+      if (!found) {
+        throw new AppError('NOT_FOUND', `המס"ד ${input.serial.trim()} לא קיים ב-SAP לפריט הזה. אפשר לדווח עליו כפריט חריג.`);
+      }
+      if (qty !== 1) throw new AppError('VALIDATION', 'כל מס"ד הוא יחידה אחת');
+      if (this.serialCounted(roundId, ctx.warehouse, input.itemCode, found.serial, type === 'recount' ? 'recount' : 'count')) {
+        throw new AppError('CONFLICT', `המס"ד ${found.mnf_serial || found.serial} כבר נספר בסבב הזה`);
+      }
+      serial = found.serial;
+    } else if (serialManaged && type !== 'correction') {
+      throw new AppError('VALIDATION', 'פריט עם מספרים סידוריים: יש להקליד או לסרוק את המס"ד של כל יחידה');
+    }
+
     if (ctx.status === 'paused') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב מושהה כרגע. המתינו להודעת המנהל.');
     if (ctx.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור');
     if (ctx.status === 'review' && type !== 'recount') {
@@ -201,10 +286,10 @@ export class CountingService {
 
     this.db
       .prepare(
-        `INSERT INTO count_actions (id, round_id, warehouse, item_code, zone_id, user_id, qty, type, note)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO count_actions (id, round_id, warehouse, item_code, zone_id, user_id, qty, type, note, serial)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
       )
-      .run(input.id, roundId, ctx.warehouse, input.itemCode, ctx.zoneId, user.id, qty, type, input.note?.trim() || null);
+      .run(input.id, roundId, ctx.warehouse, input.itemCode, ctx.zoneId, user.id, qty, type, input.note?.trim() || null, serial);
     const row = this.db.prepare('SELECT * FROM count_actions WHERE id=?').get(input.id) as ActionRow;
     return this.result(row, false);
   }
@@ -239,7 +324,15 @@ export class CountingService {
       comparison: compare(compared, item.sap_qty),
       createdAt: a.created_at,
       duplicate,
+      serial: a.serial ? this.displaySerial(a.round_id, a.warehouse, a.item_code, a.serial) : null,
     };
+  }
+
+  private displaySerial(roundId: number, warehouse: string, itemCode: string, serial: string) {
+    const r = this.db
+      .prepare('SELECT mnf_serial FROM snapshot_serials WHERE round_id=? AND warehouse=? AND item_code=? AND serial=?')
+      .get(roundId, warehouse, itemCode, serial) as { mnf_serial: string | null } | undefined;
+    return r?.mnf_serial || serial;
   }
 
   /** The counter's own recent actions (spec scenario D: survives logout). */
@@ -247,6 +340,8 @@ export class CountingService {
     return this.db
       .prepare(
         `SELECT c.id, c.warehouse, c.item_code AS itemCode, s.item_name AS itemName, c.qty, c.type, c.status,
+                COALESCE((SELECT NULLIF(x.mnf_serial,'') FROM snapshot_serials x WHERE x.round_id=c.round_id AND x.warehouse=c.warehouse
+                          AND x.item_code=c.item_code AND x.serial=c.serial), c.serial) AS serial,
                 c.note, c.cancel_reason AS cancelReason, c.created_at AS createdAt
          FROM count_actions c JOIN snapshot_items s
            ON s.round_id=c.round_id AND s.warehouse=c.warehouse AND s.item_code=c.item_code
@@ -368,4 +463,13 @@ interface ActionRow {
   status: 'saved' | 'cancelled';
   note: string | null;
   created_at: string;
+  serial: string | null;
+}
+
+interface SerialRow {
+  round_id: number;
+  warehouse: string;
+  item_code: string;
+  serial: string;
+  mnf_serial: string | null;
 }

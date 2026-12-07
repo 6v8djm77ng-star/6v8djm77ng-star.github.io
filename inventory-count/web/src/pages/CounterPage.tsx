@@ -264,7 +264,7 @@ function CountWorkspace({
               setNotFound(null);
               if (e.target.value && panel.kind !== 'item') setPanel({ kind: 'idle' });
             }}
-            placeholder="ברקוד, מק״ט או תיאור"
+            placeholder="ברקוד, מק״ט, מס״ד או תיאור"
             autoComplete="off"
             inputProps={{ 'aria-label': 'סריקה או חיפוש פריט', enterKeyHint: 'search', style: { fontSize: '1.15rem' } }}
             InputProps={{
@@ -312,6 +312,7 @@ function CountWorkspace({
                 barcodes: [],
                 counted: true,
                 recountRequested: last.type === 'recount',
+                serialManaged: !!last.serial,
               })
             }
             onCancelled={() => {
@@ -405,26 +406,33 @@ function ItemEntry({
   onSaved: (r: CountResult) => void;
 }) {
   const [qty, setQty] = useState('');
+  const serialMode = item.serialManaged;
+  const [serial, setSerial] = useState(item.matchedSerial ?? '');
+  const serialRef = useRef<HTMLInputElement>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
   // One id per intended action: retries after a network error reuse it, so the server never double-counts.
   const actionId = useRef(uuid());
   const qtyRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    qtyRef.current?.focus();
-  }, []);
+    if (!serialMode) qtyRef.current?.focus();
+    else if (item.matchedSerial && !item.serialCounted) submitRef.current?.focus();
+    else serialRef.current?.focus();
+  }, [serialMode, item.matchedSerial, item.serialCounted]);
 
   const save = useMutation({
     mutationFn: () =>
       api.post<{ result: CountResult }>(`/api/rounds/${ctx.roundId}/counts`, {
         id: actionId.current,
         itemCode: item.itemCode,
-        qty: Number(qty),
+        qty: serialMode ? 1 : Number(qty),
+        ...(serialMode ? { serial: serial.trim() } : {}),
         ...(warehouseParam ? { warehouse: warehouseParam } : {}),
       }),
     onSuccess: (r) => onSaved(r.result),
   });
 
   const n = qty === '' ? NaN : Number(qty);
-  const valid = Number.isInteger(n) && n >= 0 && n <= 1_000_000;
+  const valid = serialMode ? serial.trim().length > 0 : Number.isInteger(n) && n >= 0 && n <= 1_000_000;
   const step = (d: number) => setQty(String(Math.max(0, (Number.isFinite(n) ? n : 0) + d)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -456,11 +464,32 @@ function ItemEntry({
 
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           {item.recountRequested && <Chip label="ספירה חוזרת" sx={{ bgcolor: tokens.warningTint, color: tokens.warning }} />}
-          {item.counted && !item.recountRequested && (
+          {serialMode && <Chip label="פריט עם מס״ד – כל מס״ד הוא יחידה אחת" sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />}
+          {item.counted && !item.recountRequested && !serialMode && (
             <Chip label="כבר נספר בסבב – כמות נוספת תתווסף לסה״כ" sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />
           )}
         </Stack>
 
+        {serialMode ? (
+          <Stack spacing={1.5}>
+            <TextField
+              inputRef={serialRef}
+              label="מס״ד יצרן (T / M / ספרות)"
+              value={serial}
+              onChange={(e) => {
+                setSerial(e.target.value.toUpperCase().slice(0, 64));
+                actionId.current = uuid();
+              }}
+              disabled={disabled}
+              fullWidth
+              autoComplete="off"
+              inputProps={{ dir: 'ltr', enterKeyHint: 'done', style: { fontSize: '2rem', fontWeight: 700, textAlign: 'center', paddingBlock: 10 } }}
+            />
+            {item.serialCounted && serial === (item.matchedSerial ?? '') && (
+              <Alert severity="warning">המס״ד {item.matchedSerial} כבר נספר בסבב הזה.</Alert>
+            )}
+          </Stack>
+        ) : (
         <Stack direction="row" spacing={1.5} alignItems="stretch">
           <Button variant="outlined" aria-label="הפחתה" onClick={() => step(-1)} sx={{ minWidth: 64 }} disabled={disabled}>
             <RemoveRounded />
@@ -478,6 +507,7 @@ function ItemEntry({
             <AddRounded />
           </Button>
         </Stack>
+        )}
 
         {save.error && (
           <Alert severity="error" action={save.error instanceof ApiError && save.error.isNetwork ? <Button color="inherit" onClick={() => save.mutate()}>נסו שוב</Button> : undefined}>
@@ -486,6 +516,7 @@ function ItemEntry({
         )}
 
         <Button
+          ref={submitRef}
           type="submit"
           variant="contained"
           size="large"
@@ -493,7 +524,7 @@ function ItemEntry({
           startIcon={save.isPending ? <CircularProgress size={20} color="inherit" /> : <CheckRounded />}
           sx={{ minHeight: 64, fontSize: '1.2rem' }}
         >
-          {save.isPending ? 'שומר…' : !online ? 'אין חיבור – לא ניתן לשמור' : 'הוסף לספירה'}
+          {save.isPending ? 'שומר…' : !online ? 'אין חיבור – לא ניתן לשמור' : serialMode ? 'נמצא – ספירת יחידה אחת' : 'הוסף לספירה'}
         </Button>
         <Typography variant="body2" sx={{ textAlign: 'center' }}>
           Enter שומר וחוזר לסריקה. יתרת SAP תוצג אחרי השמירה.
@@ -527,6 +558,11 @@ function LastSaved({
         <CheckRounded sx={{ color: tokens.success }} />
         <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
           נשמר {num(result.qty)} יח׳ · {result.itemName} · מק״ט <bdi>{result.itemCode}</bdi>
+          {result.serial && (
+            <>
+              {' '}· מס״ד <bdi>{result.serial}</bdi>
+            </>
+          )}
         </Typography>
         <Typography variant="body2">{time(result.createdAt)}</Typography>
       </Stack>
@@ -538,7 +574,7 @@ function LastSaved({
         <ComparisonChip value={result.comparison} />
         <Box sx={{ flex: 1 }} />
         <Button size="small" startIcon={<ReplayRounded />} onClick={onMore}>
-          עוד כמות לפריט
+          {result.serial ? 'מס״ד נוסף לפריט' : 'עוד כמות לפריט'}
         </Button>
         {canCancel && (
           <Button size="small" color="error" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
@@ -813,7 +849,13 @@ function RecentActions({ ctx, user }: { ctx: Ctx; user: User }) {
                       {a.itemName}
                     </Typography>
                     <Typography variant="body2" sx={{ fontSize: '0.8rem' }}>
-                      מק״ט <bdi>{a.itemCode}</bdi> · {time(a.createdAt)} · {TYPE_HE[a.type]}
+                      מק״ט <bdi>{a.itemCode}</bdi>
+                      {a.serial ? (
+                        <>
+                          {' '}· מס״ד <bdi>{a.serial}</bdi>
+                        </>
+                      ) : null}{' '}
+                      · {time(a.createdAt)} · {TYPE_HE[a.type]}
                       {isCancelled ? ` · בוטל: ${a.cancelReason}` : ''}
                     </Typography>
                   </Box>

@@ -1,7 +1,9 @@
 import sql from 'mssql';
+import { groupSerials, serialsQuery } from './serials-sql.js';
 import https from 'node:https';
 import type { Config } from '../config.js';
 import type { InventoryCountingInput, SapGateway, SnapshotRow, StockMovement } from './types.js';
+import type { SerialNo } from './types.js';
 
 /**
  * Real SAP B1 gateway.
@@ -67,8 +69,17 @@ export class LiveSapGateway implements SapGateway {
       if (!extra.has(code)) extra.set(code, new Set());
       if (r.BcdCode) extra.get(code)!.add(String(r.BcdCode).trim());
     }
+    // Serials are a separate read: if it fails (older SAP schema), items are still counted by quantity.
+    let serials = new Map<string, SerialNo[]>();
+    try {
+      const sreq = await this.request();
+      serials = groupSerials((await sreq.query(serialsQuery(this.bindWarehouses(sreq, warehouses)))).recordset);
+    } catch (e) {
+      console.warn('[sap] serial numbers not loaded:', e instanceof Error ? e.message : e);
+    }
     const rows: SnapshotRow[] = (sets[1] ?? []).map((r) => {
       const code = String(r.ItemCode);
+      const ser = serials.get(`${String(r.WhsCode)}|${code}`);
       const bc = new Set(extra.get(code) ?? []);
       if (r.CodeBars) bc.add(String(r.CodeBars).trim());
       return {
@@ -77,6 +88,7 @@ export class LiveSapGateway implements SapGateway {
         itemName: String(r.ItemName ?? ''),
         barcodes: [...bc].filter(Boolean),
         onHand: Number(r.OnHand ?? 0),
+        ...(ser?.length ? { serials: ser } : {}),
       };
     });
     return { rows, lastTransNum };

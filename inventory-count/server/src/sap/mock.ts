@@ -16,7 +16,13 @@ export function loadMockFile(path: string | undefined): SnapshotRow[] | null {
       throw new Error(`${path}: item #${i + 1} must have warehouse, itemCode, itemName (strings) and onHand (number)`);
     }
     const barcodes = Array.isArray(o.barcodes) ? o.barcodes.filter((b): b is string => typeof b === 'string' && b.trim() !== '') : [];
-    return { warehouse: o.warehouse, itemCode: o.itemCode, itemName: o.itemName, barcodes, onHand: o.onHand };
+    const serials = Array.isArray(o.serials)
+      ? o.serials
+          .map((x) => (typeof x === 'string' ? { serial: x } : (x as { serial?: unknown; mnfSerial?: unknown })))
+          .filter((x): x is { serial: string; mnfSerial?: string } => typeof x.serial === 'string' && x.serial.trim() !== '')
+          .map((x) => ({ serial: x.serial.trim(), mnfSerial: typeof x.mnfSerial === 'string' && x.mnfSerial.trim() ? x.mnfSerial.trim() : null }))
+      : undefined;
+    return { warehouse: o.warehouse, itemCode: o.itemCode, itemName: o.itemName, barcodes, onHand: o.onHand, ...(serials?.length ? { serials } : {}) };
   });
   if (rows.length === 0) throw new Error(`${path}: file has no items`);
   return rows;
@@ -46,6 +52,12 @@ function seed(): SnapshotRow[] {
       rows.push({ warehouse: wh, itemCode: code, itemName: name, barcodes: [barcode], onHand: i % 9 === 4 ? 0 : onHand });
     }
   });
+  // Warehouse 3 (surplus): display/used units, serial-managed (examples from Moti 07/12).
+  const ser = (...l: string[]) => l.map((serial) => ({ serial, mnfSerial: serial }));
+  rows.push({ warehouse: '3', itemCode: '022205', itemName: 'כירת בישול קרמי יחיד DAV 305-תצוגה', barcodes: [], onHand: 2, serials: ser('T4492', 'T4489') });
+  rows.push({ warehouse: '3', itemCode: '022206', itemName: 'כירת בישול קרמי כפול DAV 306-תצוגה', barcodes: [], onHand: 1, serials: ser('T4530') });
+  rows.push({ warehouse: '3', itemCode: '20216', itemName: 'מיקסר DAVO PRO DSM 5260 שחור-משומש', barcodes: [], onHand: 6, serials: ser('M1190', 'M1193', 'M1639', 'M2016', 'M2041', 'M2225') });
+  rows.push({ warehouse: '3', itemCode: '20230', itemName: 'מטחנת בשר-משומש', barcodes: [], onHand: 1, serials: ser('804417') });
   return rows;
 }
 
@@ -67,7 +79,9 @@ export class MockSapGateway implements SapGateway {
 
   async loadSnapshot(warehouses: string[]) {
     return {
-      rows: this.rows.filter((r) => warehouses.includes(r.warehouse)).map((r) => ({ ...r, barcodes: [...r.barcodes] })),
+      rows: this.rows
+        .filter((r) => warehouses.includes(r.warehouse))
+        .map((r) => ({ ...r, barcodes: [...r.barcodes], ...(r.serials ? { serials: r.serials.map((x) => ({ ...x })) } : {}) })),
       lastTransNum: this.transNum,
     };
   }

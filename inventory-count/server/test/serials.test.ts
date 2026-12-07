@@ -1,0 +1,77 @@
+import { randomUUID } from 'node:crypto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { openDatabase } from '../src/db/database.js';
+import { buildApp, createServices } from '../src/http/app.js';
+import { MockSapGateway } from '../src/sap/mock.js';
+
+let app: FastifyInstance;
+let sap: MockSapGateway;
+let cookie: string;
+let roundId: number;
+
+async function call(method: 'GET' | 'POST', url: string, payload?: object) {
+  const r = await app.inject({ method, url, payload, headers: { cookie } });
+  return { status: r.statusCode, body: r.json() };
+}
+const count = (itemCode: string, qty: number, extra: object = {}) =>
+  call('POST', `/api/rounds/${roundId}/counts`, { id: randomUUID(), warehouse: '3', itemCode, qty, ...extra });
+
+beforeEach(async () => {
+  sap = new MockSapGateway();
+  const services = createServices(openDatabase(':memory:'), sap, {
+    warehouses: [
+      { code: '15', name: 'מעבדה' },
+      { code: '3', name: 'עודפים' },
+    ],
+  });
+  await services.users.ensureBootstrapAdmin('admin', '9999');
+  app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } });
+  cookie = String(login.headers['set-cookie']).split(';')[0]!;
+  roundId = (await call('POST', '/api/rounds', { name: 'עודפים', warehouses: ['3'], zones: [{ warehouse: '3', name: 'A' }] })).body.round.id;
+});
+
+describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
+  it('typing a serial (any case) shows its item and which serial it is', async () => {
+    const r = (await call('GET', `/api/rounds/${roundId}/lookup?code=t4492&warehouse=3`)).body;
+    expect(r.item).toMatchObject({ itemCode: '022205', serialManaged: true, matchedSerial: 'T4492', serialCounted: false });
+    const s = (await call('GET', `/api/rounds/${roundId}/search?q=M2041&warehouse=3`)).body.items;
+    expect(s[0]).toMatchObject({ itemCode: '20216', matchedSerial: 'M2041' });
+    const digits = (await call('GET', `/api/rounds/${roundId}/search?q=804417&warehouse=3`)).body.items;
+    expect(digits[0]).toMatchObject({ itemCode: '20230', matchedSerial: '804417' });
+  });
+
+  it('each serial counts as one unit, once; totals add up per item', async () => {
+    const a = await count('20216', 1, { serial: 'M1190' });
+    expect(a.status).toBe(200);
+    expect(a.body.result).toMatchObject({ serial: 'M1190', totalCounted: 1 });
+    expect((await count('20216', 1, { serial: 'm1193' })).body.result.totalCounted).toBe(2);
+    const dup = await count('20216', 1, { serial: 'M1190' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.message).toMatch(/כבר נספר/);
+    expect((await call('GET', `/api/rounds/${roundId}/lookup?code=M1190&warehouse=3`)).body.item.serialCounted).toBe(true);
+  });
+
+  it('rejects: no serial, quantity other than 1, serial of another item, unknown serial', async () => {
+    expect((await count('20216', 1)).status).toBe(400);
+    expect((await count('20216', 2, { serial: 'M2016' })).status).toBe(400);
+    expect((await count('20216', 1, { serial: 'T4492' })).status).toBe(404);
+    expect((await count('20216', 1, { serial: 'X999' })).status).toBe(404);
+    expect((await call('GET', `/api/rounds/${roundId}/lookup?code=X999&warehouse=3`)).body.item).toBeNull();
+  });
+
+  it('a cancelled serial can be counted again', async () => {
+    const a = (await count('022206', 1, { serial: 'T4530' })).body.result;
+    expect((await call('POST', `/api/counts/${a.actionId}/cancel`, { reason: 'טעות' })).status).toBe(200);
+    expect((await count('022206', 1, { serial: 'T4530' })).status).toBe(200);
+  });
+
+  it('SAP document unchanged in shape: quantity per item (serial detail stays in the system)', async () => {
+    await count('022205', 1, { serial: 'T4492' });
+    await call('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    const done = await call('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
+    expect(done.status).toBe(200);
+    expect(sap.createdDocuments[0]!.lines).toContainEqual({ itemCode: '022205', warehouse: '3', countedQty: 1 });
+  });
+});

@@ -137,6 +137,7 @@ export async function buildApp(opts: {
         qty: z.number(),
         correction: z.boolean().optional(),
         note: z.string().max(500).optional(),
+        serial: z.string().max(64).optional(),
       })
       .parse(req.body);
     return { result: s.counting.record(u(req), roundId(req), body) };

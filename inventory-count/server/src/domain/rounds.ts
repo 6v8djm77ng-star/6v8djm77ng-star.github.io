@@ -145,9 +145,13 @@ export class RoundService {
         'INSERT OR REPLACE INTO snapshot_items (round_id, warehouse, item_code, item_name, barcodes, sap_qty) VALUES (?,?,?,?,?,?)',
       );
       const insB = this.db.prepare('INSERT OR IGNORE INTO barcodes (round_id, barcode, item_code) VALUES (?,?,?)');
+      const insSer = this.db.prepare(
+        'INSERT OR IGNORE INTO snapshot_serials (round_id, warehouse, item_code, serial, mnf_serial) VALUES (?,?,?,?,?)',
+      );
       for (const r of snapshot.rows) {
         insS.run(id, r.warehouse, r.itemCode, r.itemName, r.barcodes.join(' '), r.onHand);
         r.barcodes.forEach((b) => insB.run(id, b, r.itemCode));
+        r.serials?.forEach((x) => insSer.run(id, r.warehouse, r.itemCode, x.serial, x.mnfSerial ?? null));
       }
       const insZ = this.db.prepare('INSERT OR IGNORE INTO zones (round_id, warehouse, name) VALUES (?,?,?)');
       for (const z of input.zones) {
