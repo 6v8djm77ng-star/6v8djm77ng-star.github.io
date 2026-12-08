@@ -7,6 +7,7 @@ import { openDatabase } from './db/database.js';
 import { buildApp, createServices } from './http/app.js';
 import { createSapGateway } from './sap/index.js';
 import { startHttps } from './https.js';
+import { confirmRestart, watchRestart } from './restart.js';
 
 loadDotEnv();
 const cfg = loadConfig();
@@ -35,6 +36,8 @@ await startHttps(app, {
   keyFile: cfg.TLS_KEY_FILE,
   baseDir: process.cwd(),
 });
+const logsDir = resolve(process.cwd(), 'logs');
+confirmRestart(logsDir, app.log);
 app.log.info(`SAP mode: ${cfg.SAP_MODE}`);
 if ('source' in sap) app.log.info(`Demo items source: ${(sap as { source: string }).source === 'file' ? resolve(cfg.MOCK_DATA_PATH) : 'built-in sample data'}`);
 
@@ -56,12 +59,23 @@ void runBackup();
 const backupTimer = setInterval(() => void runBackup(), 24 * 3600 * 1000);
 backupTimer.unref();
 
+let shuttingDown = false;
 const shutdown = async (signal: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   app.log.info(`${signal} received, shutting down`);
-  await app.close();
-  await sap.close();
-  db.close();
-  process.exit(0);
+  // Never hang on a stuck connection: in-flight requests get 10 s, then exit anyway.
+  setTimeout(() => process.exit(0), 10_000).unref();
+  try {
+    await app.close();
+    await sap.close();
+  } catch (e) {
+    app.log.error(e, 'Error during shutdown');
+  } finally {
+    db.close();
+    process.exit(0);
+  }
 };
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
+if (cfg.RESTART_WATCH) watchRestart(logsDir, () => void shutdown('restart.request'), app.log);

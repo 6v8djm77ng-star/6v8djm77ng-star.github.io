@@ -13,6 +13,11 @@ const schema = z.object({
   TLS_CERT_FILE: z.string().optional(),
   TLS_KEY_FILE: z.string().optional(),
   DB_PATH: z.string().default('./data/inventory.db'),
+  // Deploys restart the server by creating logs/restart.request (no admin rights needed). On unless 'false'.
+  RESTART_WATCH: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
   COOKIE_SECURE: bool,
   BOOTSTRAP_ADMIN_USERNAME: z.string().default('admin'),
   BOOTSTRAP_ADMIN_PIN: z.string().optional(),
