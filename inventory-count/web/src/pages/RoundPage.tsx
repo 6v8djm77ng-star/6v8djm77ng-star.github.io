@@ -63,7 +63,7 @@ export function RoundPage() {
           </Stack>
           <Typography variant="body2" sx={{ mt: 0.5 }}>
             סבב #{round.id} · מחסנים {round.warehouses.join(', ')} · צילום מצב SAP {dateTime(round.snapshotAt)} · נפתח ע״י {round.createdBy}
-            {round.sapDocNum ? ` · נשלח ל-SAP, מסמך ${round.sapDocNum}` : ''}
+            {round.sapPostingNum ? ` · המלאי עודכן ב-SAP (מסמך ${round.sapPostingNum})` : round.sapDocNum ? ` · מסמך ספירה ${round.sapDocNum} ב-SAP (טיוטה)` : ''}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

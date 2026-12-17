@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
+import type { CountingDoc, InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
 
 /**
  * Optional real-data file for demo mode (written by tools/extract-mock-items).
@@ -116,6 +116,37 @@ export class MockSapGateway implements SapGateway {
   async createInventoryCounting(input: InventoryCountingInput) {
     const docEntry = ++this.docEntry;
     this.createdDocuments.push({ ...input, docEntry });
+    return { docEntry, docNum: docEntry };
+  }
+
+  async getInventoryCounting(docEntry: number): Promise<CountingDoc> {
+    const doc = this.createdDocuments.find((d) => d.docEntry === docEntry);
+    if (!doc) throw new Error(`מסמך ספירה ${docEntry} לא נמצא`);
+    return {
+      docEntry,
+      docNum: docEntry,
+      open: !this.postings.some((p) => p.countingEntry === docEntry),
+      lines: doc.lines.map((l, lineNum) => {
+        const row = this.rows.find((r) => r.itemCode === l.itemCode && r.warehouse === l.warehouse);
+        const inWhsQty = row?.onHand ?? 0;
+        return { lineNum, ...l, inWhsQty, variance: l.countedQty - inWhsQty, managed: !!row?.serials?.length };
+      }),
+    };
+  }
+
+  readonly postings: { countingEntry: number; docEntry: number; lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[] }[] = [];
+  async createInventoryPosting(input: {
+    countingEntry: number;
+    countDate: string;
+    remarks: string;
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+  }) {
+    const docEntry = ++this.docEntry;
+    this.postings.push({ countingEntry: input.countingEntry, docEntry, lines: input.lines });
+    for (const l of input.lines) {
+      const row = this.rows.find((r) => r.itemCode === l.itemCode && r.warehouse === l.warehouse);
+      if (row) row.onHand = l.countedQty;
+    }
     return { docEntry, docNum: docEntry };
   }
 

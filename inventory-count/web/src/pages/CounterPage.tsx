@@ -102,15 +102,79 @@ export function CounterPage({ user }: { user: User }) {
   }
 
   const warehouses = managerRound.data?.round.warehouses;
+  const mine = managerRoundId === null ? assignment.data?.assignment : null;
   return (
-    <CountWorkspace
-      key={`${ctx.roundId}-${ctx.warehouse}`}
-      ctx={ctx}
-      user={user}
-      stats={managerRoundId === null ? assignment.data?.stats : undefined}
-      warehouseOptions={warehouses}
-      onWarehouse={(wh) => setSearch({ wh })}
-    />
+    <Stack spacing={2}>
+      {mine?.finishedAt && <FinishPanel roundId={mine.roundId} finishedAt={mine.finishedAt} />}
+      <CountWorkspace
+        key={`${ctx.roundId}-${ctx.warehouse}`}
+        ctx={ctx}
+        user={user}
+        stats={managerRoundId === null ? assignment.data?.stats : undefined}
+        warehouseOptions={warehouses}
+        onWarehouse={(wh) => setSearch({ wh })}
+      />
+      {mine && !mine.finishedAt && mine.status !== 'paused' && <FinishPanel roundId={mine.roundId} finishedAt={null} />}
+    </Stack>
+  );
+}
+
+/** "Finished counting" (Izik 17/12): tells the manager the counter is done. Continuing later is always allowed. */
+function FinishPanel({ roundId, finishedAt }: { roundId: number; finishedAt: string | null }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const set = useMutation({
+    mutationFn: (finished: boolean) => api.post(`/api/rounds/${roundId}/finished`, { finished }),
+    onSuccess: () => {
+      setConfirm(false);
+      void qc.invalidateQueries({ queryKey: ['my-assignment'] });
+    },
+  });
+  const error = set.error && <Alert severity="error">{set.error instanceof ApiError ? set.error.message : 'הפעולה נכשלה'}</Alert>;
+
+  if (finishedAt) {
+    return (
+      <Alert
+        severity="success"
+        icon={<CheckRounded />}
+        action={
+          <Button color="inherit" size="small" onClick={() => set.mutate(false)} disabled={set.isPending}>
+            המשך ספירה
+          </Button>
+        }
+      >
+        <b>סימנת שסיימת לספור</b> ({time(finishedAt)}). המנהל יבדוק את ההפרשים. אם יבקש ספירה חוזרת, הפריטים יופיעו כאן.
+        {error}
+      </Alert>
+    );
+  }
+  return (
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
+      {!confirm ? (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+          <Typography variant="body2" sx={{ flex: 1 }}>
+            סיימת לספור, או צריך לעצור עכשיו? אפשר להמשיך אחר כך מאותה נקודה.
+          </Typography>
+          <Button variant="outlined" startIcon={<CheckRounded />} onClick={() => setConfirm(true)}>
+            סיימתי לספור
+          </Button>
+        </Stack>
+      ) : (
+        <Stack spacing={1.5}>
+          <Typography sx={{ fontWeight: 600 }}>לסמן שסיימת לספור?</Typography>
+          <Typography variant="body2">
+            הספירות שלך נשמרות. המנהל יראה שסיימת ויוכל לבקש ספירה חוזרת. אפשר להמשיך לספור בכל עת.
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="contained" onClick={() => set.mutate(true)} disabled={set.isPending}>
+              {set.isPending ? 'שומר…' : 'כן, סיימתי'}
+            </Button>
+            <Button onClick={() => setConfirm(false)}>ביטול</Button>
+          </Stack>
+          {error}
+        </Stack>
+      )}
+    </Paper>
   );
 }
 

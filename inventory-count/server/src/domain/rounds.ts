@@ -19,6 +19,20 @@ export interface Round {
   sapDocEntry: number | null;
   sapDocNum: number | null;
   sapSentAt: string | null;
+  sapSentBy: string | null;
+  sapPostingNum: number | null;
+  sapPostedAt: string | null;
+  sapPostedBy: string | null;
+  /** Lines left out of the posting (serial/batch items with a variance): to be posted by hand in SAP. */
+  sapManualLines: ManualLine[];
+}
+
+export interface ManualLine {
+  itemCode: string;
+  warehouse: string;
+  countedQty: number;
+  inWhsQty: number;
+  variance: number;
 }
 
 export interface Zone {
@@ -33,6 +47,7 @@ export interface Assignment {
   zoneId: number;
   zoneName: string;
   warehouse: string;
+  finishedAt: string | null;
 }
 
 const TRANSITIONS: Record<RoundStatus, RoundStatus[]> = {
@@ -54,14 +69,29 @@ interface RoundRow {
   sap_doc_entry: number | null;
   sap_doc_num: number | null;
   sap_sent_at: string | null;
+  sap_sent_by_name: string | null;
+  sap_posting_num: number | null;
+  sap_posted_at: string | null;
+  sap_posted_by_name: string | null;
+  sap_manual_lines: string | null;
 }
+
+const ROUND_SELECT = `SELECT r.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name,
+         up.display_name AS sap_posted_by_name
+       FROM rounds r JOIN users u ON u.id=r.created_by
+       LEFT JOIN users us ON us.id=r.sap_sent_by LEFT JOIN users up ON up.id=r.sap_posted_by`;
 
 export class RoundService {
   constructor(
     private db: Db,
     private sap: SapGateway,
     private allowedWarehouses: { code: string; name: string }[],
+    private opts: { allowPosting?: boolean } = {},
   ) {}
+
+  get postingEnabled() {
+    return !!this.opts.allowPosting;
+  }
 
   warehouses() {
     return this.allowedWarehouses;
@@ -70,7 +100,7 @@ export class RoundService {
   list(): Round[] {
     const rows = this.db
       .prepare(
-        `SELECT r.*, u.display_name AS created_by_name FROM rounds r JOIN users u ON u.id=r.created_by
+        `${ROUND_SELECT}
          ORDER BY CASE r.status WHEN 'closed' THEN 1 ELSE 0 END, r.id DESC`,
       )
       .all() as RoundRow[];
@@ -79,7 +109,7 @@ export class RoundService {
 
   get(id: number): Round {
     const r = this.db
-      .prepare('SELECT r.*, u.display_name AS created_by_name FROM rounds r JOIN users u ON u.id=r.created_by WHERE r.id=?')
+      .prepare(`${ROUND_SELECT} WHERE r.id=?`)
       .get(id) as RoundRow | undefined;
     if (!r) throw new AppError('NOT_FOUND', 'סבב הספירה לא נמצא');
     return this.toRound(r);
@@ -104,6 +134,11 @@ export class RoundService {
       sapDocEntry: r.sap_doc_entry,
       sapDocNum: r.sap_doc_num,
       sapSentAt: r.sap_sent_at,
+      sapSentBy: r.sap_sent_by_name,
+      sapPostingNum: r.sap_posting_num,
+      sapPostedAt: r.sap_posted_at,
+      sapPostedBy: r.sap_posted_by_name,
+      sapManualLines: r.sap_manual_lines ? (JSON.parse(r.sap_manual_lines) as ManualLine[]) : [],
     };
   }
 
@@ -193,7 +228,8 @@ export class RoundService {
   assignments(roundId: number): Assignment[] {
     return this.db
       .prepare(
-        `SELECT a.user_id AS userId, u.display_name AS displayName, z.id AS zoneId, z.name AS zoneName, z.warehouse
+        `SELECT a.user_id AS userId, u.display_name AS displayName, z.id AS zoneId, z.name AS zoneName, z.warehouse,
+                a.finished_at AS finishedAt
          FROM assignments a JOIN users u ON u.id=a.user_id JOIN zones z ON z.id=a.zone_id
          WHERE a.round_id=? ORDER BY u.display_name`,
       )
@@ -221,16 +257,50 @@ export class RoundService {
     return this.assignments(roundId);
   }
 
+  /** Counter's "finished counting" (true) or "continue counting" (false). Changes no count. */
+  setFinished(user: User, roundId: number, finished: boolean) {
+    const round = this.get(roundId);
+    if (round.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור');
+    const info = this.db
+      .prepare(
+        `UPDATE assignments SET finished_at = CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END
+         WHERE round_id=? AND user_id=?`,
+      )
+      .run(finished ? 1 : 0, roundId, user.id);
+    if (info.changes === 0) throw new AppError('VALIDATION', 'אין לך שיוך לסבב הזה');
+    audit(this.db, user.id, finished ? 'counter.finished' : 'counter.resumed', 'round', roundId);
+    return this.assignmentFor(user.id) ?? null;
+  }
+
+  /** A recount sends the counter(s) of that warehouse back to work. */
+  reopenCounters(roundId: number, warehouse: string, userId?: number | null) {
+    this.db
+      .prepare(
+        `UPDATE assignments SET finished_at=NULL
+         WHERE round_id=? AND (user_id=? OR (? IS NULL AND zone_id IN (SELECT id FROM zones WHERE round_id=? AND warehouse=?)))`,
+      )
+      .run(roundId, userId ?? null, userId ?? null, roundId, warehouse);
+  }
+
   /** The active round + zone a counter works in. */
   assignmentFor(userId: number) {
     return this.db
       .prepare(
-        `SELECT r.id AS roundId, r.name AS roundName, r.status, z.id AS zoneId, z.name AS zoneName, z.warehouse
+        `SELECT r.id AS roundId, r.name AS roundName, r.status, z.id AS zoneId, z.name AS zoneName, z.warehouse,
+                a.finished_at AS finishedAt
          FROM assignments a JOIN rounds r ON r.id=a.round_id JOIN zones z ON z.id=a.zone_id
          WHERE a.user_id=? AND r.status <> 'closed' ORDER BY r.id DESC LIMIT 1`,
       )
       .get(userId) as
-      | { roundId: number; roundName: string; status: RoundStatus; zoneId: number; zoneName: string; warehouse: string }
+      | {
+          roundId: number;
+          roundName: string;
+          status: RoundStatus;
+          zoneId: number;
+          zoneName: string;
+          warehouse: string;
+          finishedAt: string | null;
+        }
       | undefined;
   }
 
@@ -292,56 +362,53 @@ export class RoundService {
   }
 
   /**
-   * Lines for the SAP Inventory Counting document (decision 02/12, Maly + Izik):
-   * every item counted or approved, plus every item with stock in the snapshot.
-   * An item with stock that was neither counted nor approved goes in at 0 (zeroed in SAP).
+   * Lines for the SAP Inventory Counting document (Izik 17/12): only items that were counted or approved.
+   * Items nobody counted are not sent at all, so their stock in SAP is never touched (no zeroing).
    */
   sapLines(roundId: number) {
     return this.db
       .prepare(
         `SELECT s.warehouse, s.item_code AS itemCode, s.item_name AS itemName, s.sap_qty AS sapQty,
-                COALESCE(a.approved_qty, c.counted, 0) AS countedQty,
-                CASE WHEN a.approved_qty IS NULL AND c.counted IS NULL THEN 1 ELSE 0 END AS zeroed
+                COALESCE(a.approved_qty, c.counted) AS countedQty
          FROM snapshot_items s
          LEFT JOIN (SELECT warehouse, item_code, SUM(qty) AS counted
                     FROM count_actions WHERE round_id=? AND status='saved' AND type IN ('count','correction')
                     GROUP BY warehouse, item_code) c
            ON c.warehouse=s.warehouse AND c.item_code=s.item_code
          LEFT JOIN approvals a ON a.round_id=s.round_id AND a.warehouse=s.warehouse AND a.item_code=s.item_code
-         WHERE s.round_id=? AND (a.approved_qty IS NOT NULL OR c.counted IS NOT NULL OR s.sap_qty > 0)
+         WHERE s.round_id=? AND (a.approved_qty IS NOT NULL OR c.counted IS NOT NULL)
          ORDER BY s.warehouse, s.item_code`,
       )
-      .all(roundId, roundId) as {
-      warehouse: string;
-      itemCode: string;
-      itemName: string;
-      sapQty: number;
-      countedQty: number;
-      zeroed: number;
-    }[];
+      .all(roundId, roundId) as { warehouse: string; itemCode: string; itemName: string; sapQty: number; countedQty: number }[];
+  }
+
+  /** Items with stock that nobody counted. Informational only: they stay as they are in SAP. */
+  private uncountedWithStock(roundId: number) {
+    return (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) n FROM snapshot_items s
+           WHERE s.round_id=? AND s.sap_qty > 0
+             AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.round_id=s.round_id AND a.warehouse=s.warehouse AND a.item_code=s.item_code)
+             AND NOT EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=s.round_id AND c.warehouse=s.warehouse
+                             AND c.item_code=s.item_code AND c.status='saved' AND c.type IN ('count','correction'))`,
+        )
+        .get(roundId) as { n: number }
+    ).n;
   }
 
   sendPreview(roundId: number) {
     const lines = this.sapLines(roundId);
-    const zeroed = lines.filter((l) => l.zeroed);
     return {
       lines: lines.length,
-      uncountedWithStock: zeroed.length,
-      zeroedUnits: zeroed.reduce((sum, l) => sum + l.sapQty, 0),
+      uncountedWithStock: this.uncountedWithStock(roundId),
       negative: lines.filter((l) => l.countedQty < 0).length,
+      diffs: lines.filter((l) => l.countedQty !== l.sapQty).length,
     };
   }
 
-  /** Items with stock that were not counted and will be zeroed in SAP (for review). */
-  zeroedItems(roundId: number, limit = 500) {
-    return this.sapLines(roundId)
-      .filter((l) => l.zeroed)
-      .slice(0, limit)
-      .map(({ warehouse, itemCode, itemName, sapQty }) => ({ warehouse, itemCode, itemName, sapQty }));
-  }
-
   /**
-   * Everything that must be true before "close and send to SAP". Read-only: changes nothing.
+   * Everything that must be true before closing the round. Read-only: changes nothing.
    * blockers = must be handled first; warnings = shown, need the user's explicit confirmation.
    */
   async closeCheck(roundId: number) {
@@ -366,35 +433,27 @@ export class RoundService {
     ).n;
     const freeze = await this.freezeCheck(roundId);
     const blockers: { code: string; message: string }[] = [];
-    if (round.status !== 'review') blockers.push({ code: 'STATUS', message: 'אפשר לסגור ולשלוח רק סבב שנמצא בבקרה' });
-    if (round.sapSentAt) blockers.push({ code: 'ALREADY_SENT', message: `הסבב כבר נשלח ל-SAP (מסמך ${round.sapDocNum})` });
+    if (round.status !== 'review') blockers.push({ code: 'STATUS', message: 'אפשר לסגור רק סבב שנמצא בבקרה' });
     if (openRecounts > 0) blockers.push({ code: 'OPEN_RECOUNTS', message: `${openRecounts} ספירות חוזרות עדיין פתוחות. יש לאשר להן כמות קודם.` });
     if (preview.negative > 0) blockers.push({ code: 'NEGATIVE', message: `${preview.negative} פריטים עם כמות שלילית. יש לאשר להם כמות קודם.` });
-    if (preview.lines === 0) blockers.push({ code: 'EMPTY', message: 'אין פריטים שנספרו לשליחה' });
+    if (preview.lines === 0) blockers.push({ code: 'EMPTY', message: 'אין פריטים שנספרו' });
     return {
       ok: blockers.length === 0,
       blockers,
       freeze,
       lines: preview.lines,
       uncountedWithStock: preview.uncountedWithStock,
-      zeroedUnits: preview.zeroedUnits,
-      zeroedItems: this.zeroedItems(roundId),
       unapprovedDiffs,
       openRecounts,
     };
   }
 
   /**
-   * One deliberate user action: re-runs every check, closes the round, then creates the SAP document.
-   * Never triggered automatically. If anything is not clean, nothing is closed or sent.
+   * Closes the round for review by Moti and Maly. Sends nothing to SAP.
+   * If anything is not clean, nothing is closed.
    */
-  async closeAndSend(
-    actor: User,
-    roundId: number,
-    opts: { acknowledgeMovements?: boolean; note?: string; confirmed?: boolean; confirmZeroing?: boolean },
-  ) {
-    if (!opts.confirmed) throw new AppError('VALIDATION', 'יש לאשר במפורש את הסגירה והשליחה ל-SAP');
-    this.assertZeroingConfirmed(roundId, opts.confirmZeroing);
+  async close(actor: User, roundId: number, opts: { acknowledgeMovements?: boolean; note?: string; confirmed?: boolean }) {
+    if (!opts.confirmed) throw new AppError('VALIDATION', 'יש לאשר במפורש את סגירת הסבב');
     const check = await this.closeCheck(roundId);
     if (!check.ok) throw new AppError('CONFLICT', check.blockers.map((b) => b.message).join(' '), check);
     if (!check.freeze.clean && (!opts.acknowledgeMovements || !opts.note?.trim())) {
@@ -404,29 +463,22 @@ export class RoundService {
         check.freeze,
       );
     }
-    await this.setStatus(actor, roundId, 'closed', opts);
-    try {
-      return { closed: true, sent: await this.sendToSap(actor, roundId, { confirmZeroing: opts.confirmZeroing }) };
-    } catch (e) {
-      // Round stays closed and unsent; the manager can retry the send from the same screen.
-      if (e instanceof AppError) throw new AppError(e.code, `הסבב נסגר, אבל השליחה ל-SAP נכשלה: ${e.message} אפשר לנסות שוב לשלוח.`);
-      throw e;
-    }
+    return { round: await this.setStatus(actor, roundId, 'closed', opts) };
   }
 
-  /** Zeroing stock in SAP is never implicit: it needs its own explicit confirmation. */
-  private assertZeroingConfirmed(roundId: number, confirmZeroing: boolean | undefined) {
-    const n = this.sendPreview(roundId).uncountedWithStock;
-    if (n > 0 && !confirmZeroing) {
-      throw new AppError('VALIDATION', `${n} פריטים עם יתרה לא נספרו ויאופסו ב-SAP. יש לאשר במפורש את האיפוס.`, { uncountedWithStock: n });
-    }
+  private assertPoster(actor: User) {
+    if (!actor.canPostSap) throw new AppError('FORBIDDEN', 'רק משתמש שהוגדר בשרת כמורשה SAP יכול להעביר ספירות ל-SAP');
   }
 
-  async sendToSap(actor: User, roundId: number, opts: { confirmZeroing?: boolean } = {}) {
+  /**
+   * Step 1 (authorised user only): creates the Inventory Counting document in SAP. It stays open, like a draft:
+   * it does not change stock. Only counted/approved items are sent.
+   */
+  async sendToSap(actor: User, roundId: number) {
+    this.assertPoster(actor);
     const round = this.get(roundId);
-    if (round.status !== 'closed') throw new AppError('VALIDATION', 'אפשר לשלוח ל-SAP רק סבב סגור');
-    if (round.sapSentAt) throw new AppError('CONFLICT', `הסבב כבר נשלח ל-SAP (מסמך ${round.sapDocNum})`);
-    this.assertZeroingConfirmed(roundId, opts.confirmZeroing);
+    if (round.status !== 'closed') throw new AppError('VALIDATION', 'אפשר להעביר ל-SAP רק סבב סגור');
+    if (round.sapSentAt) throw new AppError('CONFLICT', `הסבב כבר הועבר ל-SAP (מסמך ספירה ${round.sapDocNum})`);
     const lines = this.sapLines(roundId);
     if (lines.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
     if (lines.some((l) => l.countedQty < 0)) {
@@ -445,11 +497,90 @@ export class RoundService {
     }
     this.db
       .prepare(
-        "UPDATE rounds SET sap_doc_entry=?, sap_doc_num=?, sap_sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+        "UPDATE rounds SET sap_doc_entry=?, sap_doc_num=?, sap_sent_by=?, sap_sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
       )
-      .run(doc.docEntry, doc.docNum, roundId);
+      .run(doc.docEntry, doc.docNum, actor.id, roundId);
     audit(this.db, actor.id, 'round.sap_sent', 'round', roundId, { ...doc, lines: lines.length });
     return { ...doc, lines: lines.length };
+  }
+
+  /** READ-ONLY: what the final posting would do, as SAP sees the counting document now. */
+  async postingPreview(actor: User, roundId: number) {
+    this.assertPoster(actor);
+    const round = this.get(roundId);
+    if (!round.sapDocEntry) throw new AppError('VALIDATION', 'הסבב עדיין לא הועבר ל-SAP');
+    let doc;
+    try {
+      doc = await this.sap.getInventoryCounting(round.sapDocEntry);
+    } catch (e) {
+      throw new AppError('SAP_ERROR', 'קריאת מסמך הספירה מ-SAP נכשלה', String(e));
+    }
+    const post = doc.lines.filter((l) => !(l.managed && l.variance !== 0));
+    const manual = doc.lines.filter((l) => l.managed && l.variance !== 0);
+    const name = this.db.prepare('SELECT item_name FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?');
+    const withName = (l: (typeof doc.lines)[number]) => ({
+      ...l,
+      itemName: (name.get(roundId, l.warehouse, l.itemCode) as { item_name: string } | undefined)?.item_name ?? '',
+    });
+    return {
+      enabled: this.postingEnabled,
+      docNum: doc.docNum,
+      open: doc.open,
+      post: post.map(withName),
+      manual: manual.map(withName),
+      unitsUp: post.filter((l) => l.variance > 0).reduce((t, l) => t + l.variance, 0),
+      unitsDown: post.filter((l) => l.variance < 0).reduce((t, l) => t - l.variance, 0),
+    };
+  }
+
+  /**
+   * Step 2 (authorised user only, after her final confirmation): posts the counting document in SAP
+   * (Inventory Posting). THIS CHANGES STOCK in the counted warehouses. Serial/batch items with a variance are
+   * left in the open counting document to be posted by hand in SAP, where the serials are chosen.
+   */
+  async postToSap(actor: User, roundId: number, opts: { confirmed?: boolean; confirmText?: string }) {
+    this.assertPoster(actor);
+    if (!this.postingEnabled) {
+      throw new AppError('FORBIDDEN', 'עדכון מלאי ב-SAP עדיין לא הופעל בשרת (SAP_ALLOW_POSTING). מסמך הספירה נשאר פתוח ב-SAP.');
+    }
+    const round = this.get(roundId);
+    if (!round.sapDocEntry) throw new AppError('VALIDATION', 'יש להעביר קודם את הספירה ל-SAP');
+    if (round.sapPostedAt) throw new AppError('CONFLICT', `המלאי כבר עודכן ב-SAP (מסמך ${round.sapPostingNum})`);
+    if (!opts.confirmed || opts.confirmText?.trim() !== 'עדכון מלאי') {
+      throw new AppError('VALIDATION', 'לאישור סופי יש לסמן את האישור ולהקליד "עדכון מלאי"');
+    }
+    const preview = await this.postingPreview(actor, roundId);
+    if (!preview.open) throw new AppError('CONFLICT', `מסמך הספירה ${preview.docNum} כבר סגור ב-SAP`);
+    if (preview.post.length === 0) {
+      throw new AppError('VALIDATION', 'אין שורות שאפשר לעדכן אוטומטית. את הפריטים עם מס"ד יש לעדכן ידנית ב-SAP.');
+    }
+    let doc;
+    try {
+      doc = await this.sap.createInventoryPosting({
+        countingEntry: round.sapDocEntry,
+        countDate: new Date().toISOString().slice(0, 10),
+        remarks: `עדכון ספירה #${round.id} ${round.name}`,
+        lines: preview.post.map((l) => ({ lineNum: l.lineNum, itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty })),
+      });
+    } catch (e) {
+      audit(this.db, actor.id, 'round.sap_post_failed', 'round', roundId, { error: String(e) });
+      throw new AppError('SAP_ERROR', 'עדכון המלאי ב-SAP נכשל. המלאי לא השתנה, ומסמך הספירה נשאר פתוח.', String(e));
+    }
+    const manual: ManualLine[] = preview.manual.map(({ itemCode, warehouse, countedQty, inWhsQty, variance }) => ({
+      itemCode,
+      warehouse,
+      countedQty,
+      inWhsQty,
+      variance,
+    }));
+    this.db
+      .prepare(
+        `UPDATE rounds SET sap_posting_entry=?, sap_posting_num=?, sap_posted_by=?, sap_manual_lines=?,
+           sap_posted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`,
+      )
+      .run(doc.docEntry, doc.docNum, actor.id, JSON.stringify(manual), roundId);
+    audit(this.db, actor.id, 'round.sap_posted', 'round', roundId, { ...doc, lines: preview.post.length, manual: manual.length });
+    return { ...doc, lines: preview.post.length, manual: manual.length };
   }
 }
 

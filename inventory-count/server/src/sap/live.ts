@@ -2,7 +2,7 @@ import sql from 'mssql';
 import { groupSerials, serialsQuery } from './serials-sql.js';
 import https from 'node:https';
 import type { Config } from '../config.js';
-import type { InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
+import type { CountingDoc, InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
 import type { SerialNo } from './types.js';
 
 /**
@@ -267,6 +267,70 @@ export class LiveSapGateway implements SapGateway {
         WarehouseCode: l.warehouse,
         CountedQuantity: l.countedQty,
         Counted: 'tYES',
+      })),
+    })) as { DocumentEntry: number; DocumentNumber: number };
+    return { docEntry: doc.DocumentEntry, docNum: doc.DocumentNumber };
+  }
+
+  async getInventoryCounting(docEntry: number): Promise<CountingDoc> {
+    const doc = (await this.sl('GET', `/InventoryCountings(${Number(docEntry)})`)) as {
+      DocumentEntry: number;
+      DocumentNumber: number;
+      DocumentStatus: string;
+      InventoryCountingLines: {
+        LineNumber: number;
+        ItemCode: string;
+        WarehouseCode: string;
+        CountedQuantity: number;
+        InWarehouseQuantity: number;
+        Variance: number;
+      }[];
+    };
+    const lines = doc.InventoryCountingLines ?? [];
+    // READ-ONLY: which items need serials/batches to post a variance.
+    const managed = new Set<string>();
+    const codes = [...new Set(lines.map((l) => l.ItemCode))];
+    for (let i = 0; i < codes.length; i += 500) {
+      const req = await this.request();
+      const chunk = codes.slice(i, i + 500);
+      chunk.forEach((c, j) => req.input(`c${j}`, sql.NVarChar(50), c));
+      const res = await req.query(
+        `SELECT ItemCode FROM OITM WITH (NOLOCK) WHERE (ManSerNum = 'Y' OR ManBtchNum = 'Y') AND ItemCode IN (${chunk.map((_, j) => `@c${j}`).join(',')})`,
+      );
+      for (const r of res.recordset as { ItemCode: string }[]) managed.add(String(r.ItemCode));
+    }
+    return {
+      docEntry: doc.DocumentEntry,
+      docNum: doc.DocumentNumber,
+      open: !/closed/i.test(String(doc.DocumentStatus ?? '')),
+      lines: lines.map((l) => ({
+        lineNum: l.LineNumber,
+        itemCode: l.ItemCode,
+        warehouse: l.WarehouseCode,
+        countedQty: Number(l.CountedQuantity ?? 0),
+        inWhsQty: Number(l.InWarehouseQuantity ?? 0),
+        variance: Number(l.Variance ?? 0),
+        managed: managed.has(l.ItemCode),
+      })),
+    };
+  }
+
+  async createInventoryPosting(input: {
+    countingEntry: number;
+    countDate: string;
+    remarks: string;
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+  }) {
+    const doc = (await this.sl('POST', '/InventoryPostings', {
+      CountDate: input.countDate,
+      Remarks: input.remarks.slice(0, 250),
+      InventoryPostingLines: input.lines.map((l) => ({
+        ItemCode: l.itemCode,
+        WarehouseCode: l.warehouse,
+        CountedQuantity: l.countedQty,
+        BaseType: 1470000065, // Inventory Counting
+        BaseEntry: input.countingEntry,
+        BaseLine: l.lineNum,
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };
     return { docEntry: doc.DocumentEntry, docNum: doc.DocumentNumber };

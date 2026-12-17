@@ -1,8 +1,13 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import type { Meta } from './api/client';
+import { useQuery } from '@tanstack/react-query';
+import { api, type Meta, type User } from './api/client';
 
 export const MetaContext = createContext<Meta | null>(null);
 export const useMeta = () => useContext(MetaContext);
+
+/** The signed-in user (same cache entry the app shell loads). */
+export const useMe = () =>
+  useQuery({ queryKey: ['me'], queryFn: () => api.get<{ user: User }>('/api/auth/me').then((r) => r.user), staleTime: 60_000 }).data;
 
 export function useWarehouseName() {
   const meta = useMeta();

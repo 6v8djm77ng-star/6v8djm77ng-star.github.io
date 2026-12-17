@@ -263,6 +263,7 @@ export class ReviewService {
     this.db
       .prepare('INSERT INTO recount_requests (round_id, warehouse, item_code, assigned_to, note, created_by) VALUES (?,?,?,?,?,?)')
       .run(roundId, input.warehouse, input.itemCode, input.assignedTo ?? null, input.note?.trim() || null, actor.id);
+    this.rounds.reopenCounters(roundId, input.warehouse, input.assignedTo);
     audit(this.db, actor.id, 'recount.request', 'round', roundId, input);
     return this.itemHistory(roundId, input.warehouse, input.itemCode);
   }

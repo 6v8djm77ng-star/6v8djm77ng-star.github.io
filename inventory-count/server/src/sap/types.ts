@@ -40,6 +40,25 @@ export interface InventoryCountingInput {
   lines: { itemCode: string; warehouse: string; countedQty: number }[];
 }
 
+export interface CountingDocLine {
+  lineNum: number;
+  itemCode: string;
+  warehouse: string;
+  countedQty: number;
+  /** Stock in SAP as the counting document sees it now. */
+  inWhsQty: number;
+  variance: number;
+  /** Serial- or batch-managed: posting a variance needs the exact serials/batches. */
+  managed: boolean;
+}
+
+export interface CountingDoc {
+  docEntry: number;
+  docNum: number;
+  open: boolean;
+  lines: CountingDocLine[];
+}
+
 /**
  * Everything the app needs from SAP B1. Reads are read-only;
  * the only write is creating an Inventory Counting document, which does not change stock.
@@ -56,5 +75,17 @@ export interface SapGateway {
    */
   createItemFromReference?(itemCode: string): Promise<{ itemCode: string; itemName: string; created: boolean }>;
   createInventoryCounting(input: InventoryCountingInput): Promise<{ docEntry: number; docNum: number }>;
+  /** READ-ONLY: the counting document as it is in SAP now, with serial/batch management per line. */
+  getInventoryCounting(docEntry: number): Promise<CountingDoc>;
+  /**
+   * WRITE THAT CHANGES STOCK (POST /InventoryPostings): posts the given lines of an open counting document,
+   * setting SAP stock to the counted quantity. Only called after the authorised user's final confirmation.
+   */
+  createInventoryPosting(input: {
+    countingEntry: number;
+    countDate: string;
+    remarks: string;
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+  }): Promise<{ docEntry: number; docNum: number }>;
   close(): Promise<void>;
 }

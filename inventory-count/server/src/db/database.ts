@@ -192,6 +192,16 @@ const migrations: string[] = [
   ALTER TABLE exception_items ADD COLUMN sap_item_at TEXT;
   ALTER TABLE exception_items ADD COLUMN sap_item_by INTEGER REFERENCES users(id);
   `,
+  // v6: counter marks "finished" (and may continue later); two-step SAP transfer (draft counting, then posting).
+  `
+  ALTER TABLE assignments ADD COLUMN finished_at TEXT;
+  ALTER TABLE rounds ADD COLUMN sap_sent_by INTEGER REFERENCES users(id);
+  ALTER TABLE rounds ADD COLUMN sap_posting_entry INTEGER;
+  ALTER TABLE rounds ADD COLUMN sap_posting_num INTEGER;
+  ALTER TABLE rounds ADD COLUMN sap_posted_at TEXT;
+  ALTER TABLE rounds ADD COLUMN sap_posted_by INTEGER REFERENCES users(id);
+  ALTER TABLE rounds ADD COLUMN sap_manual_lines TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

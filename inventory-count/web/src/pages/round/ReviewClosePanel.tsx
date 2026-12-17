@@ -1,13 +1,11 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Paper, Stack, TextField, Typography } from '@mui/material';
-import SendRounded from '@mui/icons-material/SendRounded';
+import LockOutlined from '@mui/icons-material/LockOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, ApiError, type FreezeCheck, type Round } from '../../api/client';
 import { num } from '../../format';
-import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
-import { ZeroingConfirm, type ZeroedItem } from '../../components/ZeroingConfirm';
 
 interface CloseCheck {
   ok: boolean;
@@ -15,25 +13,20 @@ interface CloseCheck {
   freeze: FreezeCheck;
   lines: number;
   uncountedWithStock: number;
-  zeroedUnits: number;
-  zeroedItems: ZeroedItem[];
   unapprovedDiffs: number;
   openRecounts: number;
 }
 
 /**
- * Review step: one deliberate "close and send to SAP" action on the round screen itself.
- * Nothing is ever sent automatically; the button re-checks everything on the server.
+ * Review step: closes the round for review by Moti and Maly (Izik 17/12).
+ * Closing sends nothing to SAP and zeroes nothing; the SAP transfer is a separate step for the authorised user.
  */
 export function ReviewClosePanel({ round }: { round: Round }) {
   const qc = useQueryClient();
-  const meta = useMeta();
   const [confirmed, setConfirmed] = useState(false);
-  const [confirmZeroing, setConfirmZeroing] = useState(false);
   const [ack, setAck] = useState(false);
   const [note, setNote] = useState('');
   const inReview = round.status === 'review';
-  const closedUnsent = round.status === 'closed' && !round.sapSentAt;
 
   const check = useQuery({
     queryKey: ['close-check', round.id],
@@ -47,76 +40,47 @@ export function ReviewClosePanel({ round }: { round: Round }) {
     void qc.invalidateQueries({ queryKey: ['close-check', round.id] });
     void qc.invalidateQueries({ queryKey: ['dashboard', round.id] });
   };
-  const closeAndSend = useMutation({
+  const close = useMutation({
     mutationFn: () =>
-      api.post<{ closed: boolean; sent: { docNum: number; lines: number } }>(`/api/rounds/${round.id}/close-and-send`, {
+      api.post<{ round: Round }>(`/api/rounds/${round.id}/close`, {
         confirmed: true,
-        confirmZeroing: confirmZeroing || undefined,
         acknowledgeMovements: ack || undefined,
         note: note || undefined,
       }),
     onSuccess: refresh,
     onError: refresh,
   });
-  const retryPreview = useQuery({
-    queryKey: ['sap-preview', round.id],
-    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; zeroedUnits: number; negative: number }>(`/api/rounds/${round.id}/sap-preview`),
-    enabled: closedUnsent,
-  });
-  const [retryZeroing, setRetryZeroing] = useState(false);
-  const retrySend = useMutation({
-    mutationFn: () =>
-      api.post<{ docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`, { confirmZeroing: retryZeroing || undefined }),
-    onSuccess: refresh,
-  });
 
-  if (!inReview && !closedUnsent) return null;
-
-  if (closedUnsent) {
+  if (round.status === 'closed' && !round.sapSentAt) {
     return (
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, borderColor: tokens.warning }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
           <Typography sx={{ flex: 1 }}>
-            <b>הסבב סגור אבל עדיין לא נשלח ל-SAP.</b> השליחה תתבצע רק כשתלחץ על הכפתור.
+            <b>הסבב סגור וממתין לבדיקה.</b> ההעברה ל-SAP נעשית רק ע״י משתמש מורשה, בלשונית "סגירה, SAP ודוחות".
           </Typography>
-          <Button
-            variant="contained"
-            startIcon={<SendRounded />}
-            onClick={() => retrySend.mutate()}
-            disabled={retrySend.isPending || !retryPreview.data || (retryPreview.data.uncountedWithStock > 0 && !retryZeroing)}
-          >
-            {retrySend.isPending ? 'שולח…' : 'שליחה ל-SAP'}
+          <Button variant="outlined" component={RouterLink} to={`/rounds/${round.id}/close`}>
+            להעברה ל-SAP
           </Button>
         </Stack>
-        {retryPreview.data && retryPreview.data.uncountedWithStock > 0 && (
-          <Box sx={{ mt: 1.5 }}>
-            <ZeroingConfirm
-              count={retryPreview.data.uncountedWithStock}
-              units={retryPreview.data.zeroedUnits}
-              checked={retryZeroing}
-              onChange={setRetryZeroing}
-            />
-          </Box>
-        )}
-        {retrySend.error && <Alert severity="error" sx={{ mt: 1.5 }}>{retrySend.error instanceof ApiError ? retrySend.error.message : 'השליחה נכשלה'}</Alert>}
       </Paper>
     );
   }
+  if (!inReview) return null;
 
   const c = check.data;
   const freezeDirty = c && !c.freeze.clean;
-  const zeroingOk = !c || c.uncountedWithStock === 0 || confirmZeroing;
-  const canSend = !!c && c.ok && confirmed && zeroingOk && (!freezeDirty || (ack && note.trim().length > 0)) && !closeAndSend.isPending;
+  const canClose = !!c && c.ok && confirmed && (!freezeDirty || (ack && note.trim().length > 0)) && !close.isPending;
 
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3, borderColor: tokens.accent }}>
       <Stack spacing={2}>
         <Box>
           <Typography variant="h3" component="h2">
-            בקרה: סגירה ושליחה ל-SAP
+            בקרה: סגירת הסבב
           </Typography>
           <Typography variant="body2">
-            בדקו הפרשים ואשרו כמויות בלשונית "פריטים והפרשים". כשהכל מוכן, לחיצה אחת סוגרת את הסבב ושולחת ל-SAP. שום דבר לא נשלח בלי הלחיצה הזו.
+            בדקו הפרשים, בקשו ספירה חוזרת ואשרו כמויות בלשונית "פריטים והפרשים". הסגירה לא שולחת דבר ל-SAP ולא מאפסת שום פריט.
+            אחריה הסבב עובר לבדיקה, וההעברה ל-SAP נעשית בנפרד ע״י המשתמש המורשה.
           </Typography>
         </Box>
 
@@ -160,7 +124,12 @@ export function ReviewClosePanel({ round }: { round: Round }) {
                 </Button>
               </Alert>
             )}
-            <Typography sx={{ fontWeight: 600 }}>{num(c.lines)} שורות יישלחו למסמך ספירת המלאי.</Typography>
+            {c.uncountedWithStock > 0 && (
+              <Alert severity="info">
+                {num(c.uncountedWithStock)} פריטים עם יתרה לא נספרו. הם לא נשלחים ל-SAP והיתרה שלהם לא משתנה.
+              </Alert>
+            )}
+            <Typography sx={{ fontWeight: 600 }}>{num(c.lines)} פריטים נספרו בסבב.</Typography>
           </Stack>
         ) : null}
 
@@ -174,39 +143,20 @@ export function ReviewClosePanel({ round }: { round: Round }) {
           </Stack>
         )}
 
-        {c && c.ok && (
-          <ZeroingConfirm
-            count={c.uncountedWithStock}
-            units={c.zeroedUnits}
-            items={c.zeroedItems}
-            checked={confirmZeroing}
-            onChange={setConfirmZeroing}
-          />
-        )}
-
-        {meta?.sapMode === 'mock' && <Alert severity="info">מצב הדגמה: לא ייווצר מסמך ב-SAP אמיתי.</Alert>}
-
         <FormControlLabel
           control={<Checkbox checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} disabled={!c?.ok} />}
-          label="בדקתי את ההפרשים ואני מאשר לסגור את הסבב ולשלוח ל-SAP"
+          label="בדקתי את ההפרשים ואני מאשר לסגור את הסבב לבדיקה"
         />
-        {closeAndSend.error && (
-          <Alert severity="error">{closeAndSend.error instanceof ApiError ? closeAndSend.error.message : 'הפעולה נכשלה'}</Alert>
-        )}
-        {closeAndSend.data && (
-          <Alert severity="success">
-            הסבב נסגר ונשלח ל-SAP · מסמך {closeAndSend.data.sent.docNum} · {num(closeAndSend.data.sent.lines)} שורות
-          </Alert>
-        )}
+        {close.error && <Alert severity="error">{close.error instanceof ApiError ? close.error.message : 'הסגירה נכשלה'}</Alert>}
         <Box>
           <Button
             variant="contained"
             size="large"
-            startIcon={closeAndSend.isPending ? <CircularProgress size={20} color="inherit" /> : <SendRounded />}
-            onClick={() => closeAndSend.mutate()}
-            disabled={!canSend}
+            startIcon={close.isPending ? <CircularProgress size={20} color="inherit" /> : <LockOutlined />}
+            onClick={() => close.mutate()}
+            disabled={!canClose}
           >
-            {closeAndSend.isPending ? 'סוגר ושולח…' : 'סגירה ושליחה ל-SAP'}
+            {close.isPending ? 'סוגר…' : 'סגירת הסבב לבדיקה'}
           </Button>
         </Box>
       </Stack>

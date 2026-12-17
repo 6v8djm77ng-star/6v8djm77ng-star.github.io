@@ -54,6 +54,8 @@ export interface User {
   displayName: string;
   role: Role;
   active: boolean;
+  /** May transfer closed rounds to SAP (set on the server, SAP_POSTERS). */
+  canPostSap: boolean;
 }
 export type RoundStatus = 'open' | 'paused' | 'review' | 'closed';
 export interface Round {
@@ -68,6 +70,11 @@ export interface Round {
   sapDocEntry: number | null;
   sapDocNum: number | null;
   sapSentAt: string | null;
+  sapSentBy: string | null;
+  sapPostingNum: number | null;
+  sapPostedAt: string | null;
+  sapPostedBy: string | null;
+  sapManualLines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; variance: number }[];
 }
 export interface Zone {
   id: number;
@@ -80,6 +87,7 @@ export interface Assignment {
   zoneId: number;
   zoneName: string;
   warehouse: string;
+  finishedAt: string | null;
 }
 export interface Meta {
   warehouses: { code: string; name: string }[];
@@ -87,6 +95,8 @@ export interface Meta {
   companyName: string | null;
   /** Manager may create a TEST item in SAP (SAP_ALLOW_ITEM_CREATE). */
   itemCreate: boolean;
+  /** Final step (Inventory Posting) is switched on in the server (SAP_ALLOW_POSTING). */
+  sapPosting: boolean;
   reports: Record<string, string>;
 }
 export type Comparison = 'higher' | 'lower' | 'match';
@@ -140,6 +150,7 @@ export interface MyAssignment {
     zoneId: number;
     zoneName: string;
     warehouse: string;
+    finishedAt: string | null;
   } | null;
   stats?: { actions: number; items: number; units: number };
 }

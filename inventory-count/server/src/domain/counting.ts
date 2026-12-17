@@ -347,6 +347,8 @@ export class CountingService {
          VALUES (?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(input.id, roundId, ctx.warehouse, input.itemCode, ctx.zoneId, user.id, qty, type, input.note?.trim() || null, serial);
+    // Counting again after "finished" means the counter is back at work.
+    this.db.prepare('UPDATE assignments SET finished_at=NULL WHERE round_id=? AND user_id=? AND finished_at IS NOT NULL').run(roundId, user.id);
     const row = this.db.prepare('SELECT * FROM count_actions WHERE id=?').get(input.id) as ActionRow;
     return this.result(row, false);
   }

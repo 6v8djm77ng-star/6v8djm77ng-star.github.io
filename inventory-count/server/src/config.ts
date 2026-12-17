@@ -40,6 +40,13 @@ const schema = z.object({
   SAP_LOOKUP_LABEL: z.string().default('TEST'),
   // Writes item masters to SAP (copied from the reference company). OFF unless explicitly 'true'.
   SAP_ALLOW_ITEM_CREATE: bool,
+  // Usernames (comma separated) allowed to transfer counts to SAP. Set only here, never from the app's screens.
+  SAP_POSTERS: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // WRITE that changes stock: Inventory Posting from the counting document. OFF unless explicitly 'true'.
+  SAP_ALLOW_POSTING: bool,
   SL_COMPANY_DB: z.string().optional(),
   SL_USER: z.string().optional(),
   SL_PASSWORD: z.string().optional(),

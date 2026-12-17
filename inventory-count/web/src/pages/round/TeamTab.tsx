@@ -20,6 +20,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, ApiError, type User } from '../../api/client';
 import { useWarehouseName } from '../../hooks';
+import { dateTime } from '../../format';
+import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
 
@@ -117,6 +119,7 @@ export function TeamTab({ data }: { data: RoundData }) {
                   <TableCell>משתמש</TableCell>
                   <TableCell>תפקיד</TableCell>
                   <TableCell sx={{ width: 260 }}>אזור</TableCell>
+                  <TableCell>מצב</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -141,6 +144,17 @@ export function TeamTab({ data }: { data: RoundData }) {
                           </MenuItem>
                         ))}
                       </TextField>
+                    </TableCell>
+                    <TableCell>
+                      {(() => {
+                        const a = data.assignments.find((x) => x.userId === u.id);
+                        if (!a) return '—';
+                        return a.finishedAt ? (
+                          <Chip size="small" label={`סיים · ${dateTime(a.finishedAt)}`} sx={{ bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }} />
+                        ) : (
+                          <Chip size="small" label="סופר" variant="outlined" />
+                        );
+                      })()}
                     </TableCell>
                   </TableRow>
                 ))}

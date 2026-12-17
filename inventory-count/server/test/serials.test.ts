@@ -24,6 +24,8 @@ beforeEach(async () => {
       { code: '15', name: 'מעבדה' },
       { code: '3', name: 'עודפים' },
     ],
+    sapPosters: ['admin'],
+    allowPosting: true,
   });
   await services.users.ensureBootstrapAdmin('admin', '9999');
   app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
@@ -89,9 +91,26 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
   it('SAP document unchanged in shape: quantity per item (serial detail stays in the system)', async () => {
     await count('022205', 1, { serial: 'T4492' });
     await call('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
-    const done = await call('POST', `/api/rounds/${roundId}/close-and-send`, { confirmed: true, confirmZeroing: true });
-    expect(done.status).toBe(200);
-    expect(sap.createdDocuments[0]!.lines).toContainEqual({ itemCode: '022205', warehouse: '3', countedQty: 1 });
+    expect((await call('POST', `/api/rounds/${roundId}/close`, { confirmed: true })).status).toBe(200);
+    expect((await call('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    expect(sap.createdDocuments[0]!.lines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1 }]);
+  });
+
+  it('posting leaves a serial item with a variance for manual posting in SAP (serials are chosen there)', async () => {
+    await count('022205', 1, { serial: 'T4492' }); // SAP 2 -> counted 1
+    await count('022206', 1, { serial: 'T4530' }); // SAP 1 -> counted 1, no variance
+    await call('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    await call('POST', `/api/rounds/${roundId}/close`, { confirmed: true });
+    await call('POST', `/api/rounds/${roundId}/send-to-sap`);
+    const pv = (await call('GET', `/api/rounds/${roundId}/posting-preview`)).body;
+    expect(pv.manual.map((l: { itemCode: string }) => l.itemCode)).toEqual(['022205']);
+    expect(pv.post.map((l: { itemCode: string }) => l.itemCode)).toEqual(['022206']);
+    const r = await call('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ lines: 1, manual: 1 });
+    expect(sap.postings[0]!.lines.map((l) => l.itemCode)).toEqual(['022206']);
+    const round = (await call('GET', `/api/rounds/${roundId}`)).body.round;
+    expect(round.sapManualLines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1, inWhsQty: 2, variance: -1 }]);
   });
 
   it('manager sees expected serials per item; the serial report lists missing, extra and found', async () => {

@@ -14,7 +14,12 @@ const cfg = loadConfig();
 const here = dirname(fileURLToPath(import.meta.url));
 const db = openDatabase(resolve(cfg.DB_PATH));
 const sap = createSapGateway(cfg);
-const services = createServices(db, sap, { ...cfg, allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE });
+const services = createServices(db, sap, {
+  ...cfg,
+  allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE,
+  sapPosters: cfg.SAP_POSTERS,
+  allowPosting: cfg.SAP_ALLOW_POSTING,
+});
 
 if (await services.users.ensureBootstrapAdmin(cfg.BOOTSTRAP_ADMIN_USERNAME, cfg.BOOTSTRAP_ADMIN_PIN)) {
   console.log(`Created first manager "${cfg.BOOTSTRAP_ADMIN_USERNAME}". Change the PIN after first login.`);

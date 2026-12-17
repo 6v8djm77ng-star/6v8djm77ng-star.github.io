@@ -19,11 +19,10 @@ import PictureAsPdfOutlined from '@mui/icons-material/PictureAsPdfOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type FreezeCheck, type Round } from '../../api/client';
 import { dateTime, num, signed } from '../../format';
-import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
-import { ZeroingConfirm } from '../../components/ZeroingConfirm';
+import { useMe, useMeta } from '../../hooks';
 
 export function CloseTab({ data }: { data: RoundData }) {
   const { round } = data;
@@ -31,7 +30,7 @@ export function CloseTab({ data }: { data: RoundData }) {
     <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1.3fr) minmax(0,1fr)' }, alignItems: 'start' }}>
       <Stack spacing={2.5} sx={{ minWidth: 0 }}>
         <FreezeAndClose round={round} />
-        <SendToSap round={round} />
+        <SapTransfer round={round} />
       </Stack>
       <Reports roundId={round.id} />
     </Box>
@@ -48,7 +47,8 @@ function FreezeAndClose({ round }: { round: Round }) {
     enabled: false,
   });
   const close = useMutation({
-    mutationFn: () => api.post<{ round: Round }>(`/api/rounds/${round.id}/status`, { status: 'closed', acknowledgeMovements: ack, note: note || undefined }),
+    mutationFn: () =>
+      api.post<{ round: Round }>(`/api/rounds/${round.id}/close`, { confirmed: true, acknowledgeMovements: ack, note: note || undefined }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['round', round.id] });
       void qc.invalidateQueries({ queryKey: ['rounds'] });
@@ -112,7 +112,9 @@ function FreezeAndClose({ round }: { round: Round }) {
         {round.status === 'review' && (
           <Stack spacing={1.5} sx={{ pt: 1 }}>
             <Typography variant="h4">סגירת הסבב</Typography>
-            <Typography variant="body2">אחרי הסגירה אי אפשר לספור או לשנות אישורים. אפשר להחזיר לבקרה כל עוד הסבב לא נשלח ל-SAP.</Typography>
+            <Typography variant="body2">
+              אחרי הסגירה אי אפשר לספור או לשנות אישורים. הסגירה לא שולחת דבר ל-SAP. אפשר להחזיר לבקרה כל עוד הסבב לא הועבר ל-SAP.
+            </Typography>
             {fc && !fc.clean && (
               <>
                 <FormControlLabel
@@ -137,7 +139,7 @@ function FreezeAndClose({ round }: { round: Round }) {
           </Stack>
         )}
         {round.status === 'open' || round.status === 'paused' ? (
-          <Alert severity="info">כדי לסגור, לוחצים "סיום ספירה" למעלה. במסך הבקרה יופיע כפתור "סגירה ושליחה ל-SAP".</Alert>
+          <Alert severity="info">כדי לסגור, לוחצים "סיום ספירה" למעלה. במסך הבקרה יופיע כפתור "סגירת הסבב לבדיקה".</Alert>
         ) : null}
         {round.status === 'closed' && !round.sapSentAt && (
           <Box>
@@ -151,76 +153,221 @@ function FreezeAndClose({ round }: { round: Round }) {
   );
 }
 
-function SendToSap({ round }: { round: Round }) {
+interface PostingPreview {
+  enabled: boolean;
+  docNum: number;
+  open: boolean;
+  post: PostLine[];
+  manual: PostLine[];
+  unitsUp: number;
+  unitsDown: number;
+}
+interface PostLine {
+  lineNum: number;
+  itemCode: string;
+  itemName: string;
+  warehouse: string;
+  countedQty: number;
+  inWhsQty: number;
+  variance: number;
+}
+
+/**
+ * Two SAP steps, only for the user set on the server (SAP_POSTERS), Izik 17/12:
+ * 1. Inventory Counting document, left open (a draft: no stock change).
+ * 2. After her final confirmation: Inventory Posting from that document, which updates stock.
+ */
+function SapTransfer({ round }: { round: Round }) {
   const qc = useQueryClient();
   const meta = useMeta();
+  const me = useMe();
+  const poster = !!me?.canPostSap;
   const [confirm, setConfirm] = useState(false);
-  const [confirmZeroing, setConfirmZeroing] = useState(false);
+  const [finalChecked, setFinalChecked] = useState(false);
+  const [finalText, setFinalText] = useState('');
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['round', round.id] });
+    void qc.invalidateQueries({ queryKey: ['rounds'] });
+    void qc.invalidateQueries({ queryKey: ['posting-preview', round.id] });
+  };
   const preview = useQuery({
     queryKey: ['sap-preview', round.id],
-    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; zeroedUnits: number; negative: number }>(`/api/rounds/${round.id}/sap-preview`),
+    queryFn: () => api.get<{ lines: number; uncountedWithStock: number; negative: number; diffs: number }>(`/api/rounds/${round.id}/sap-preview`),
     enabled: round.status === 'closed' && !round.sapSentAt,
   });
   const send = useMutation({
-    mutationFn: () => api.post<{ docEntry: number; docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`, {
-        confirmZeroing: confirmZeroing || undefined,
-      }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['round', round.id] });
-      void qc.invalidateQueries({ queryKey: ['rounds'] });
-    },
+    mutationFn: () => api.post<{ docEntry: number; docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`),
+    onSuccess: refresh,
   });
+  const posting = useQuery({
+    queryKey: ['posting-preview', round.id],
+    queryFn: () => api.get<PostingPreview>(`/api/rounds/${round.id}/posting-preview`),
+    enabled: poster && !!round.sapSentAt && !round.sapPostedAt,
+  });
+  const post = useMutation({
+    mutationFn: () =>
+      api.post<{ docNum: number; lines: number; manual: number }>(`/api/rounds/${round.id}/post-to-sap`, {
+        confirmed: finalChecked,
+        confirmText: finalText,
+      }),
+    onSuccess: refresh,
+  });
+  const p = posting.data;
 
   return (
-    <Section title="יצירת מסמך ספירת מלאי ב-SAP">
+    <Section title="העברה ל-SAP">
       <Stack spacing={2} sx={{ p: 2 }}>
         <Typography variant="body2">
-          יוצר ב-SAP מסמך ספירת מלאי (Inventory Counting) עם הכמות הסופית לכל פריט: הכמות שאושרה, ואם אין אישור, סך הספירה. פריט עם יתרה שלא נספר נשלח בכמות 0.
-          המסמך לא משנה מלאי. התאמת המלאי נעשית ב-SAP עצמו, ידנית, ע״י מנהל מורשה.
+          שני שלבים, רק למשתמש המורשה. <b>שלב 1</b>: מסמך ספירת מלאי ב-SAP, פתוח כטיוטה. הוא לא משנה מלאי.{' '}
+          <b>שלב 2</b>: אחרי אישור סופי, עדכון ספירה (רישום ספירת מלאי) שמעדכן את המלאי במחסנים שנספרו. פריטים שלא נספרו לא נשלחים ולא מתאפסים.
         </Typography>
-        {meta?.sapMode === 'mock' && <Alert severity="warning">מצב הדגמה: שום מסמך לא ייווצר ב-SAP אמיתי.</Alert>}
+        {meta?.sapMode === 'mock' && <Alert severity="warning">מצב הדגמה: שום דבר לא נכתב ל-SAP אמיתי.</Alert>}
+
+        {/* ---------- step 1 ---------- */}
+        <Typography variant="h4">שלב 1 · מסמך ספירה בטיוטה</Typography>
         {round.sapSentAt ? (
           <Alert severity="success">
-            נשלח ל-SAP · מסמך ספירה {round.sapDocNum} (DocEntry {round.sapDocEntry}) · {dateTime(round.sapSentAt)}
+            מסמך ספירה {round.sapDocNum} נוצר ב-SAP (פתוח) · {round.sapSentBy ?? ''} · {dateTime(round.sapSentAt)}
           </Alert>
         ) : round.status !== 'closed' ? (
-          <Alert severity="info">אפשר לשלוח ל-SAP רק אחרי סגירת הסבב.</Alert>
+          <Alert severity="info">אפשר להעביר ל-SAP רק אחרי סגירת הסבב.</Alert>
+        ) : !poster ? (
+          <Alert severity="info">הסבב סגור וממתין להעברה ל-SAP ע״י המשתמש המורשה. אפשר לבדוק את ההפרשים והדוחות.</Alert>
         ) : (
           <>
             {preview.data && (
-              <Stack spacing={1}>
-                <Typography>
-                  <b>{num(preview.data.lines)}</b> שורות יישלחו למסמך.
-                </Typography>
-                <ZeroingConfirm
-                  count={preview.data.uncountedWithStock}
-                  units={preview.data.zeroedUnits}
-                  checked={confirmZeroing}
-                  onChange={setConfirmZeroing}
-                />
-                {preview.data.negative > 0 && (
-                  <Alert severity="error">{num(preview.data.negative)} פריטים עם כמות שלילית. יש לאשר להם כמות לפני השליחה.</Alert>
-                )}
-              </Stack>
+              <Typography>
+                <b>{num(preview.data.lines)}</b> פריטים שנספרו יישלחו, מתוכם <b>{num(preview.data.diffs)}</b> עם הפרש.{' '}
+                {preview.data.uncountedWithStock > 0 && <>{num(preview.data.uncountedWithStock)} פריטים עם יתרה שלא נספרו לא נשלחים.</>}
+              </Typography>
+            )}
+            {preview.data && preview.data.negative > 0 && (
+              <Alert severity="error">{num(preview.data.negative)} פריטים עם כמות שלילית. יש לאשר להם כמות לפני ההעברה.</Alert>
             )}
             <FormControlLabel
               control={<Checkbox checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />}
-              label="בדקתי את דוח ההפרשים ואני מאשר ליצור את המסמך ב-SAP"
+              label="בדקתי את דוח ההפרשים ואני מאשרת ליצור מסמך ספירה פתוח ב-SAP"
             />
-            {send.error && <Alert severity="error">{send.error instanceof ApiError ? send.error.message : 'השליחה נכשלה'}</Alert>}
+            {send.error && <Alert severity="error">{send.error instanceof ApiError ? send.error.message : 'ההעברה נכשלה'}</Alert>}
             <Box>
               <Button
                 variant="contained"
                 onClick={() => send.mutate()}
-                disabled={!confirm || send.isPending || !preview.data || (preview.data.uncountedWithStock > 0 && !confirmZeroing) || preview.data.negative > 0 || preview.data.lines === 0}
+                disabled={!confirm || send.isPending || !preview.data || preview.data.negative > 0 || preview.data.lines === 0}
               >
-                {send.isPending ? 'יוצר מסמך ב-SAP…' : 'יצירת מסמך ספירה ב-SAP'}
+                {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
               </Button>
             </Box>
           </>
         )}
+
+        {/* ---------- step 2 ---------- */}
+        <Typography variant="h4" sx={{ pt: 1 }}>
+          שלב 2 · אישור סופי ועדכון מלאי
+        </Typography>
+        {round.sapPostedAt ? (
+          <Stack spacing={1}>
+            <Alert severity="success">
+              המלאי עודכן ב-SAP · מסמך עדכון ספירה {round.sapPostingNum} · {round.sapPostedBy ?? ''} · {dateTime(round.sapPostedAt)}
+            </Alert>
+            {round.sapManualLines.length > 0 && (
+              <ManualLines lines={round.sapManualLines} docNum={round.sapDocNum} />
+            )}
+          </Stack>
+        ) : !round.sapSentAt ? (
+          <Alert severity="info">אחרי שלב 1.</Alert>
+        ) : !poster ? (
+          <Alert severity="info">ממתין לאישור סופי של המשתמש המורשה.</Alert>
+        ) : posting.isLoading ? (
+          <Typography variant="body2">קורא את מסמך הספירה מ-SAP…</Typography>
+        ) : posting.error ? (
+          <Alert severity="error">{posting.error instanceof ApiError ? posting.error.message : 'הקריאה נכשלה'}</Alert>
+        ) : p ? (
+          <Stack spacing={1.5}>
+            {!p.open && <Alert severity="warning">מסמך הספירה {p.docNum} כבר סגור ב-SAP.</Alert>}
+            <Typography>
+              יעודכנו <b>{num(p.post.length)}</b> שורות לפי המלאי ב-SAP עכשיו: תוספת <b>{num(p.unitsUp)}</b> יחידות, הורדה <b>{num(p.unitsDown)}</b> יחידות.
+            </Typography>
+            {p.manual.length > 0 && <ManualLines lines={p.manual} docNum={p.docNum} pending />}
+            {!p.enabled ? (
+              <Alert severity="warning">
+                עדכון המלאי עדיין לא הופעל בשרת. מסמך הספירה {p.docNum} נשאר פתוח ב-SAP, ואפשר לעדכן ממנו ידנית ב-SAP.
+              </Alert>
+            ) : (
+              <>
+                <FormControlLabel
+                  control={<Checkbox checked={finalChecked} onChange={(e) => setFinalChecked(e.target.checked)} />}
+                  label="אני מאשרת סופית לעדכן את המלאי ב-SAP במחסנים שנספרו"
+                />
+                <TextField
+                  size="small"
+                  label='להקליד "עדכון מלאי" לאישור'
+                  value={finalText}
+                  onChange={(e) => setFinalText(e.target.value)}
+                  sx={{ maxWidth: 280 }}
+                />
+                {post.error && <Alert severity="error">{post.error instanceof ApiError ? post.error.message : 'העדכון נכשל'}</Alert>}
+                <Box>
+                  <Button
+                    variant="contained"
+                    color="error"
+                    onClick={() => post.mutate()}
+                    disabled={!finalChecked || finalText.trim() !== 'עדכון מלאי' || post.isPending || !p.open || p.post.length === 0}
+                  >
+                    {post.isPending ? 'מעדכן מלאי ב-SAP…' : 'עדכון מלאי ב-SAP'}
+                  </Button>
+                </Box>
+              </>
+            )}
+          </Stack>
+        ) : null}
       </Stack>
     </Section>
+  );
+}
+
+function ManualLines({
+  lines,
+  docNum,
+  pending,
+}: {
+  lines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; variance: number; itemName?: string }[];
+  docNum: number | null;
+  pending?: boolean;
+}) {
+  return (
+    <Stack spacing={1}>
+      <Alert severity="warning">
+        {num(lines.length)} פריטים עם מס״ד והפרש {pending ? 'לא יעודכנו אוטומטית' : 'לא עודכנו אוטומטית'}: ב-SAP צריך לבחור אילו מס״דים
+        נכנסים או יוצאים. יש לעדכן אותם ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
+      </Alert>
+      <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>מחסן</TableCell>
+              <TableCell>מק״ט</TableCell>
+              <TableCell>תיאור</TableCell>
+              <TableCell align="left">SAP</TableCell>
+              <TableCell align="left">נספר</TableCell>
+              <TableCell align="left">הפרש</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {lines.map((l) => (
+              <TableRow key={`${l.warehouse}-${l.itemCode}`}>
+                <TableCell>{l.warehouse}</TableCell>
+                <TableCell>{l.itemCode}</TableCell>
+                <TableCell>{l.itemName ?? ''}</TableCell>
+                <TableCell align="left">{num(l.inWhsQty)}</TableCell>
+                <TableCell align="left">{num(l.countedQty)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>{signed(l.variance)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    </Stack>
   );
 }
 

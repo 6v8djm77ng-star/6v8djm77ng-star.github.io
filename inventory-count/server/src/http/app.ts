@@ -32,10 +32,10 @@ export interface Services {
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean },
 ): Services {
-  const users = new UserService(db);
-  const rounds = new RoundService(db, sap, cfg.warehouses);
+  const users = new UserService(db, cfg.sapPosters);
+  const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
@@ -98,7 +98,7 @@ export async function buildApp(opts: {
 
   // ---------- health / meta ----------
   app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, companyName: opts.companyName ?? null, time: new Date().toISOString() }));
-  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, reports: REPORTS }));
+  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, reports: REPORTS }));
 
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {
@@ -125,6 +125,10 @@ export async function buildApp(opts: {
     const a = s.rounds.assignmentFor(u(req).id);
     if (!a) return { assignment: null };
     return { assignment: a, stats: s.counting.myStats(u(req), a.roundId) };
+  });
+  app.post('/api/rounds/:id/finished', anyUser, async (req) => {
+    const body = z.object({ finished: z.boolean() }).parse(req.body);
+    return { assignment: s.rounds.setFinished(u(req), roundId(req), body.finished) };
   });
   app.get('/api/rounds/:id/lookup', anyUser, async (req) => {
     const q = z.object({ code: z.string().max(64), warehouse: z.string().optional() }).parse(req.query);
@@ -216,21 +220,21 @@ export async function buildApp(opts: {
   });
   app.get('/api/rounds/:id/freeze-check', manager, async (req) => s.rounds.freezeCheck(roundId(req)));
   app.get('/api/rounds/:id/sap-preview', manager, async (req) => s.rounds.sendPreview(roundId(req)));
-  app.post('/api/rounds/:id/send-to-sap', manager, async (req) => {
-    const body = z.object({ confirmZeroing: z.boolean().optional() }).parse(req.body ?? {});
-    return s.rounds.sendToSap(u(req), roundId(req), body);
-  });
   app.get('/api/rounds/:id/close-check', manager, async (req) => s.rounds.closeCheck(roundId(req)));
-  app.post('/api/rounds/:id/close-and-send', manager, async (req) => {
+  // Closes for review by Moti and Maly. Sends nothing to SAP.
+  app.post('/api/rounds/:id/close', manager, async (req) => {
     const body = z
-      .object({
-        confirmed: z.boolean(),
-        confirmZeroing: z.boolean().optional(),
-        acknowledgeMovements: z.boolean().optional(),
-        note: z.string().max(500).optional(),
-      })
+      .object({ confirmed: z.boolean(), acknowledgeMovements: z.boolean().optional(), note: z.string().max(500).optional() })
       .parse(req.body);
-    return s.rounds.closeAndSend(u(req), roundId(req), body);
+    return s.rounds.close(u(req), roundId(req), body);
+  });
+  // Step 1 (SAP_POSTERS only): open Inventory Counting document in SAP; does not change stock.
+  app.post('/api/rounds/:id/send-to-sap', manager, async (req) => s.rounds.sendToSap(u(req), roundId(req)));
+  app.get('/api/rounds/:id/posting-preview', manager, async (req) => s.rounds.postingPreview(u(req), roundId(req)));
+  // Step 2 (SAP_POSTERS only, SAP_ALLOW_POSTING=true): Inventory Posting. Changes stock in SAP.
+  app.post('/api/rounds/:id/post-to-sap', manager, async (req) => {
+    const body = z.object({ confirmed: z.boolean(), confirmText: z.string().max(40) }).parse(req.body);
+    return s.rounds.postToSap(u(req), roundId(req), body);
   });
 
   // ---------- manager: review ----------
