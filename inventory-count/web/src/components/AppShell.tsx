@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AppBar, Box, Button, Container, Stack, Toolbar, Typography } from '@mui/material';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import { useQueryClient } from '@tanstack/react-query';
@@ -12,6 +12,9 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
   const qc = useQueryClient();
   const online = useOnline();
   const meta = useMeta();
+  useEffect(() => {
+    document.title = meta?.companyName ? `ספירת מלאי – ${meta.companyName}` : 'ספירת מלאי';
+  }, [meta?.companyName]);
   const logout = async () => {
     try {
       await api.post('/api/auth/logout');
@@ -34,7 +37,24 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
                 <path d="M3 4.5h10M3 8h10M3 11.5h6.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
               </svg>
             </Box>
-            <Typography sx={{ fontWeight: 700, fontSize: '1.05rem', whiteSpace: 'nowrap' }}>ספירת מלאי</Typography>
+            <Typography
+              sx={{
+                fontWeight: 700,
+                fontSize: '1.05rem',
+                whiteSpace: 'nowrap',
+                // On a phone the company chip replaces the app title, so logout stays visible.
+                display: meta?.companyName ? { xs: 'none', sm: 'block' } : 'block',
+              }}
+            >
+              ספירת מלאי
+            </Typography>
+            {meta?.companyName && (
+              <Typography
+                sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: tokens.accentTint, color: tokens.accent, fontWeight: 700, fontSize: '0.85rem', whiteSpace: 'nowrap' }}
+              >
+                {meta.companyName}
+              </Typography>
+            )}
           </Stack>
 
           {user.role === 'manager' && (

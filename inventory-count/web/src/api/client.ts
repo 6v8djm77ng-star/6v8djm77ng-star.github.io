@@ -84,6 +84,7 @@ export interface Assignment {
 export interface Meta {
   warehouses: { code: string; name: string }[];
   sapMode: 'mock' | 'live';
+  companyName: string | null;
   reports: Record<string, string>;
 }
 export type Comparison = 'higher' | 'lower' | 'match';

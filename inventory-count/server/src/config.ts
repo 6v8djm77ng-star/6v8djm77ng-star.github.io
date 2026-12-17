@@ -19,6 +19,10 @@ const schema = z.object({
     .optional()
     .transform((v) => v !== 'false'),
   COOKIE_SECURE: bool,
+  // Different per instance on the same host (browsers share cookies across ports). Empty = ic_session.
+  SESSION_COOKIE: z.string().regex(/^[A-Za-z0-9_]*$/).optional(),
+  // Shown in the header and login screen so each instance shows which SAP company it counts.
+  COMPANY_NAME: z.string().trim().max(60).optional(),
   BOOTSTRAP_ADMIN_USERNAME: z.string().default('admin'),
   BOOTSTRAP_ADMIN_PIN: z.string().optional(),
   WAREHOUSES: z.string().default('15:מחסן מעבדה,151:מחסן צבר'),
@@ -66,6 +70,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       'SL_PASSWORD',
     ].filter((k) => !parsed[k as keyof typeof parsed]);
     if (missing.length) throw new Error(`SAP_MODE=live requires: ${missing.join(', ')}`);
+    // Reads (SQL) and the counting document (Service Layer) must target the same SAP company.
+    if (parsed.SAP_SQL_DATABASE!.toLowerCase() !== parsed.SL_COMPANY_DB!.toLowerCase()) {
+      throw new Error(`SAP_SQL_DATABASE (${parsed.SAP_SQL_DATABASE}) and SL_COMPANY_DB (${parsed.SL_COMPANY_DB}) must be the same company`);
+    }
   }
   return { ...parsed, warehouses };
 }

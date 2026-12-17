@@ -19,7 +19,7 @@ declare module 'fastify' {
   }
 }
 
-const COOKIE = 'ic_session';
+const DEFAULT_COOKIE = 'ic_session';
 
 export interface Services {
   users: UserService;
@@ -41,11 +41,15 @@ export function createServices(db: Db, sap: SapGateway, cfg: Pick<Config, 'wareh
 export async function buildApp(opts: {
   services: Services;
   sapMode: 'mock' | 'live';
+  companyName?: string;
   cookieSecure: boolean;
+  /** Session cookie name. Instances on the same host need different names: browsers share cookies across ports. */
+  cookieName?: string;
   webDist?: string;
   logger?: boolean;
 }): Promise<FastifyInstance> {
   const { services: s } = opts;
+  const COOKIE = opts.cookieName || DEFAULT_COOKIE;
   const app = Fastify({
     logger: opts.logger ? { level: 'info', redact: ['req.headers.cookie', 'req.body.pin'] } : false,
     bodyLimit: 1024 * 1024,
@@ -89,8 +93,8 @@ export async function buildApp(opts: {
   const roundId = (req: FastifyRequest) => z.coerce.number().int().positive().parse((req.params as { id: string }).id);
 
   // ---------- health / meta ----------
-  app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, time: new Date().toISOString() }));
-  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, reports: REPORTS }));
+  app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, companyName: opts.companyName ?? null, time: new Date().toISOString() }));
+  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, reports: REPORTS }));
 
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {

@@ -23,7 +23,9 @@ if (await services.users.ensureBootstrapAdmin(cfg.BOOTSTRAP_ADMIN_USERNAME, cfg.
 const app = await buildApp({
   services,
   sapMode: cfg.SAP_MODE,
+  companyName: cfg.COMPANY_NAME || undefined,
   cookieSecure: cfg.COOKIE_SECURE,
+  cookieName: cfg.SESSION_COOKIE || undefined,
   webDist: resolve(here, '../../web/dist'),
   logger: true,
 });
