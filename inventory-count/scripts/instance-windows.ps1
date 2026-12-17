@@ -6,6 +6,7 @@
 #   -Step leak      read-only report: units in TEST that never existed in this company (CSV, opens in Excel)
 #   -Step list      list SAP companies on the SQL server (read-only)
 #   -Step check     read-only check of this instance's SAP settings (SQL + Service Layer login/logout)
+#                   add -PostingSchema to show how SAP stores counting + stock posting documents (GET only)
 #                   add -Find T12345 to look a serial up in the TEST company
 #   -Step start     check, then start in the background and on every logon
 #   -Step stop      stop it and remove the logon start (data and settings are kept)
@@ -14,13 +15,14 @@
 #
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI. Hebrew is built from char codes.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko')][string]$Slug,
+  [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko', 'test')][string]$Slug,
   [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'check', 'leak', 'start', 'stop', 'publish', 'status')][string]$Step,
   [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
   [string]$Find = '',
   [switch]$Missing,
+  [switch]$PostingSchema,
   # Git commit (or branch) to download the app from. A commit avoids GitHub's 5-minute cache of the branch.
   [string]$Ref = 'claude/busy-knuth-z8wbly'
 )
@@ -33,6 +35,8 @@ function He([int[]]$codes) { -join ($codes | ForEach-Object { [char]$_ }) }
 $defs = @{
   oig   = @{ Port = 8081; Serve = 443;   Db = 'SAP_OIG'; Lookup = 'TEST_OIG'; Name = (He 0x5D0,0x5D5,0x2E,0x5D0,0x5D9,0x2E,0x5D2,0x27,0x5D9,0x2E) }
   uniko = @{ Port = 8082; Serve = 10000; Db = '';        Lookup = ''; Name = (He 0x5D9,0x5D5,0x5E0,0x5D9,0x5E7,0x5D5) }
+  # Trial instance on the TEST company: never published, so only reachable on the laptop and office LAN
+  test  = @{ Port = 8083; Serve = 0;     Db = 'TEST_OIG'; Lookup = ''; Name = 'TEST' }
 }
 $d = $defs[$Slug]
 $app = "C:\apps\inventory-count-$Slug"
@@ -96,7 +100,7 @@ switch ($Step) {
       }
       $db = if ($CompanyDb) { $CompanyDb } else { $d.Db }
       $lookup = if ($LookupDb) { $LookupDb } else { $d.Lookup }
-      $wh = if ($Warehouses) { $Warehouses } elseif ($Slug -eq 'oig' -and $demo['WAREHOUSES']) { $demo['WAREHOUSES'] } else { '' }
+      $wh = if ($Warehouses) { $Warehouses } elseif ($Slug -in 'oig','test' -and $demo['WAREHOUSES']) { $demo['WAREHOUSES'] } else { '' }
       $slUrl = if ($demo['SL_URL']) { $demo['SL_URL'] } else { 'https://192.168.0.220:50000/b1s/v1' }
       Write-Host ''
       Write-Host "SAP Service Layer user that will create the counting documents in $db" -ForegroundColor Cyan
@@ -114,6 +118,8 @@ switch ($Step) {
         "SAP_LOOKUP_DATABASE=$lookup", 'SAP_LOOKUP_LABEL=TEST',
         '# Creating item masters in SAP from TEST: OFF until Izik confirms twice',
         'SAP_ALLOW_ITEM_CREATE=false',
+        '# Only these users may transfer a closed round to SAP; the stock update stays OFF until Izik confirms twice',
+        'SAP_POSTERS=maly', 'SAP_ALLOW_POSTING=false',
         "SAP_SQL_ENCRYPT=$(if ($demo['SAP_SQL_ENCRYPT']) { $demo['SAP_SQL_ENCRYPT'] } else { 'false' })",
         "SL_URL=$slUrl", "SL_COMPANY_DB=$db", "SL_USER=$slUser", "SL_PASSWORD=$slPass",
         "SL_TLS_VERIFY=$(if ($demo['SL_TLS_VERIFY']) { $demo['SL_TLS_VERIFY'] } else { 'false' })",
@@ -147,6 +153,7 @@ switch ($Step) {
   'check' {
     $a = @(); if ($Find) { $a = @('--find', $Find) }
     if ($Missing) { $a += '--missing' }
+    if ($PostingSchema) { $a = @('--posting-schema') }
     if ((Check $a) -ne 0) { exit 1 }
   }
   'start' {
@@ -181,6 +188,7 @@ switch ($Step) {
     } else { Write-Host 'Not running' }
   }
   'publish' {
+    if (-not $d.Serve) { Write-Host 'The test instance is never published - nothing done' -ForegroundColor Red; exit 1 }
     if (-not (Health)) { Write-Host 'Instance is not running - start it first' -ForegroundColor Red; exit 1 }
     tailscale serve --bg --https=$($d.Serve) "http://127.0.0.1:$($d.Port)"
     $url = if ($d.Serve -eq 443) { 'https://lt-izik-office.tailbe99fc.ts.net' } else { "https://lt-izik-office.tailbe99fc.ts.net:$($d.Serve)" }

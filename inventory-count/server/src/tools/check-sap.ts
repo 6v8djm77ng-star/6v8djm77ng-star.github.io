@@ -7,6 +7,8 @@
  *   node dist/tools/check-sap.js --no-sl           skip the Service Layer login
  *   node dist/tools/check-sap.js --missing         list serials that exist in the reference company but not in this one
  *   node dist/tools/check-sap.js --find T12345     look a code up in the reference company (SAP_LOOKUP_DATABASE)
+ *   node dist/tools/check-sap.js --posting-schema  show how this company's latest counting + stock posting look in the
+ *                                                  Service Layer (GET only), to verify the fields the app posts with
  *
  * Prints OK / WARN / FAIL lines and never prints a password. Exit code 1 when any check fails.
  */
@@ -178,6 +180,50 @@ async function checkServiceLayer() {
   await slCall('POST', '/Logout', undefined, login.cookie).catch(() => undefined);
 }
 
+/** GET-only: field names and sample values of the latest counting and stock posting, to verify createInventoryPosting. */
+async function postingSchema() {
+  const login = await slCall('POST', '/Login', { CompanyDB: env.SL_COMPANY_DB, UserName: env.SL_USER, Password: env.SL_PASSWORD });
+  if (login.status >= 400) return fail(`Service Layer: login refused (${login.status})`);
+  const show = (v: unknown) => (v === null || v === undefined || v === '' ? '' : String(v).slice(0, 40));
+  try {
+    for (const [label, path, linesKey] of [
+      ['counting', '/InventoryCountings', 'InventoryCountingLines'],
+      ['stock posting', '/InventoryPostings', 'InventoryPostingLines'],
+    ] as const) {
+      const r = await slCall('GET', `${path}?$top=1&$orderby=DocumentEntry desc`, undefined, login.cookie);
+      if (r.status >= 400) {
+        fail(`${label}: GET ${path} refused (${r.status})`);
+        continue;
+      }
+      const doc = (JSON.parse(r.body).value ?? [])[0] as Record<string, unknown> | undefined;
+      if (!doc) {
+        warn(`${label}: no documents in ${env.SL_COMPANY_DB} yet`);
+        continue;
+      }
+      ok(`${label}: latest is DocumentEntry ${doc.DocumentEntry} / DocumentNumber ${doc.DocumentNumber} (${show(doc.CountDate)})`);
+      const head = Object.keys(doc).filter((k) => !Array.isArray(doc[k]));
+      console.log(`      header fields: ${head.join(', ')}`);
+      const lines = (doc[linesKey] as Record<string, unknown>[] | undefined) ?? [];
+      const line = lines[0];
+      if (!line) {
+        warn(`${label}: ${linesKey} is empty`);
+        continue;
+      }
+      console.log(`      ${lines.length} lines; line fields with values:`);
+      for (const k of Object.keys(line)) {
+        const v = line[k];
+        if (Array.isArray(v)) console.log(`        ${k}: [${v.length}] ${v[0] ? Object.keys(v[0] as object).join(', ') : ''}`);
+        else if (show(v)) console.log(`        ${k} = ${show(v)}`);
+      }
+      for (const k of ['BaseType', 'BaseEntry', 'BaseLine', 'CountedQuantity', 'WarehouseCode']) {
+        if (label === 'stock posting' && !(k in line)) warn(`stock posting line has no field ${k}: the app's posting would be refused`);
+      }
+    }
+  } finally {
+    await slCall('POST', '/Logout', undefined, login.cookie).catch(() => undefined);
+  }
+}
+
 async function main() {
   const needSql = ['SAP_SQL_SERVER', 'SAP_SQL_USER', 'SAP_SQL_PASSWORD'].filter((k) => !env[k]);
   if (needSql.length) {
@@ -185,6 +231,7 @@ async function main() {
     return;
   }
   if (has('list-companies')) return listCompanies();
+  if (has('posting-schema')) return postingSchema();
 
   const need = ['SAP_SQL_DATABASE', ...(has('no-sl') ? [] : ['SL_URL', 'SL_COMPANY_DB', 'SL_USER', 'SL_PASSWORD'])].filter((k) => !env[k]);
   if (need.length) fail(`missing in .env: ${need.join(', ')}`);
