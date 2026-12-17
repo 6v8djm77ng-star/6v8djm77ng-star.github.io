@@ -18,9 +18,12 @@ param(
   [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
-  [string]$Find = ''
+  [string]$Find = '',
+  [switch]$Missing
 )
 $ErrorActionPreference = 'Stop'
+# Hebrew from the check shows correctly instead of mojibake
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 function He([int[]]$codes) { -join ($codes | ForEach-Object { [char]$_ }) }
@@ -132,6 +135,7 @@ switch ($Step) {
   'list' { [void](Check @('--list-companies')) }
   'check' {
     $a = @(); if ($Find) { $a = @('--find', $Find) }
+    if ($Missing) { $a += '--missing' }
     if ((Check $a) -ne 0) { exit 1 }
   }
   'start' {

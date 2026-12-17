@@ -5,6 +5,7 @@
  *   node dist/tools/check-sap.js                   check this instance's .env
  *   node dist/tools/check-sap.js --list-companies  list SAP companies on the SQL server (dbName, name)
  *   node dist/tools/check-sap.js --no-sl           skip the Service Layer login
+ *   node dist/tools/check-sap.js --missing         list serials that exist in the reference company but not in this one
  *   node dist/tools/check-sap.js --find T12345     look a code up in the reference company (SAP_LOOKUP_DATABASE)
  *
  * Prints OK / WARN / FAIL lines and never prints a password. Exit code 1 when any check fails.
@@ -61,6 +62,18 @@ async function checkLookup() {
     // READ-ONLY
     const r = (await pool.request().query('SELECT (SELECT TOP 1 CompnyName FROM OADM) AS company, (SELECT COUNT(*) FROM OSRN) AS serials')).recordset[0];
     ok(`reference company ${db} ("${r.company}") readable – ${r.serials} serials`);
+    if (has('missing')) {
+      // READ-ONLY, both companies on the same SQL server: units known in TEST but missing in the counted company.
+      const own = (env.SAP_SQL_DATABASE ?? '').replace(/[^A-Za-z0-9_]/g, '');
+      const m = await pool.request().query(`
+        SELECT TOP 25 T.ItemCode, I.ItemName, T.MnfSerial, T.DistNumber,
+               CASE WHEN EXISTS (SELECT 1 FROM [${own}].dbo.OITM P WHERE P.ItemCode = T.ItemCode) THEN 'yes' ELSE 'no' END AS ItemInOwn
+          FROM OSRN T JOIN OITM I ON I.ItemCode = T.ItemCode
+         WHERE NOT EXISTS (SELECT 1 FROM [${own}].dbo.OSRN P WHERE P.DistNumber = T.DistNumber AND P.ItemCode = T.ItemCode)
+         ORDER BY T.AbsEntry DESC`);
+      console.log(`      serials in ${db} missing in ${own} (newest 25): serial | mnf serial | item | item exists in ${own}`);
+      for (const r of m.recordset) console.log(`      ${r.DistNumber} | ${r.MnfSerial ?? ''} | ${r.ItemCode} | ${r.ItemInOwn}`);
+    }
     const code = process.argv[process.argv.indexOf('--find') + 1];
     if (has('find') && code) {
       const req = pool.request();
