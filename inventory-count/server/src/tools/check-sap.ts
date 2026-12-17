@@ -63,7 +63,29 @@ async function discover(parts: string[]) {
   const master = await connect('master');
   let companies: { dbName: string; cmpName: string }[];
   try {
-    companies = (await master.request().query('SELECT dbName, cmpName FROM [SBO-COMMON].dbo.SRGC ORDER BY dbName')).recordset;
+    try {
+      // READ-ONLY: SAP's own company list
+      companies = (await master.request().query('SELECT dbName, cmpName FROM [SBO-COMMON].dbo.SRGC ORDER BY dbName')).recordset;
+    } catch (e) {
+      // The SQL login may not see SBO-COMMON. Fall back to the databases it can open that hold an SAP company (OADM).
+      warn(`SBO-COMMON not readable (${e instanceof Error ? e.message : e}) – scanning databases this login can open`);
+      // READ-ONLY: database names visible to this login, and whether it can open each one
+      const dbs = (await master.request().query(
+        "SELECT name, HAS_DBACCESS(name) AS acc FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE' ORDER BY name",
+      )).recordset as { name: string; acc: number }[];
+      companies = [];
+      for (const d of dbs) {
+        const db = String(d.name).replace(/[^A-Za-z0-9_-]/g, '');
+        if (d.acc !== 1) { companies.push({ dbName: db, cmpName: '(no access for this SQL login)' }); continue; }
+        try {
+          // READ-ONLY: company name, if this database is an SAP company
+          const r = await master.request().query(`SELECT TOP 1 CompnyName FROM [${db}].dbo.OADM`);
+          companies.push({ dbName: db, cmpName: String(r.recordset[0]?.CompnyName ?? '') });
+        } catch {
+          /* not an SAP company database */
+        }
+      }
+    }
   } finally {
     await master.close();
   }
@@ -74,6 +96,10 @@ async function discover(parts: string[]) {
     return;
   }
   for (const c of hits) {
+    if (c.cmpName === '(no access for this SQL login)') {
+      warn(`${c.dbName}: the SQL login has no access to this database – grant it read access (db_datareader) to continue`);
+      continue;
+    }
     const db = String(c.dbName).replace(/[^A-Za-z0-9_]/g, '');
     console.log('');
     ok(`company ${db} "${c.cmpName}"`);
