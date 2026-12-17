@@ -121,7 +121,15 @@ function FreezeAndClose({ round }: { round: Round }) {
                   control={<Checkbox checked={ack} onChange={(e) => setAck(e.target.checked)} />}
                   label="בדקתי את התנועות ואני מאשר לסגור בכל זאת"
                 />
-                <TextField size="small" label="הסבר (נשמר ביומן)" value={note} onChange={(e) => setNote(e.target.value)} />
+                <TextField
+                  size="small"
+                  required
+                  label="הסבר (נשמר ביומן)"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  error={ack && !note.trim()}
+                  helperText={!note.trim() ? 'חובה למלא הסבר כדי לסגור את הסבב' : ' '}
+                />
               </>
             )}
             {close.error && !(close.error instanceof ApiError && close.error.code === 'FREEZE_VIOLATION') && (
