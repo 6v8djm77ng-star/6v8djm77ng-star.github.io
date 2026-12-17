@@ -5,6 +5,7 @@
 #   -Step edit      open .env in Notepad (Hebrew SAP user names are safe there), then run the check
 #   -Step leak      read-only report: units in TEST that never existed in this company (CSV, opens in Excel)
 #   -Step list      list SAP companies on the SQL server (read-only)
+#   -Step discover  find this slug's SAP company by name and list its warehouses with stock (read-only)
 #   -Step check     read-only check of this instance's SAP settings (SQL + Service Layer login/logout)
 #                   add -PostingSchema to show how SAP stores counting + stock posting documents (GET only)
 #                   add -Find T12345 to look a serial up in the TEST company
@@ -16,7 +17,7 @@
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI. Hebrew is built from char codes.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko', 'test')][string]$Slug,
-  [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'check', 'leak', 'start', 'stop', 'publish', 'status')][string]$Step,
+  [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'discover', 'check', 'leak', 'start', 'stop', 'publish', 'status')][string]$Step,
   [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
@@ -150,6 +151,14 @@ switch ($Step) {
     } finally { Pop-Location }
   }
   'list' { [void](Check @('--list-companies')) }
+  'discover' {
+    # Read-only: find this instance's SAP company by name and list its warehouses.
+    # Runs with the OIG instance's code and SQL login (same SQL server), so the new instance need not exist yet.
+    $server = 'C:\apps\inventory-count-oig\server'
+    if (-not (Test-Path "$server\dist\tools\check-sap.js")) { Write-Host 'Install the oig instance first' -ForegroundColor Red; exit 1 }
+    $parts = @($Slug, $d.Name) + $(if ($Slug -eq 'uniko') { @('UNI', 'YUN', (He 0x5D9,0x5D5,0x5E0,0x5D9,0x5E7)) } else { @() })
+    [void](Check @('--discover', ($parts -join ',')))
+  }
   'check' {
     $a = @(); if ($Find) { $a = @('--find', $Find) }
     if ($Missing) { $a += '--missing' }

@@ -4,6 +4,7 @@
  *
  *   node dist/tools/check-sap.js                   check this instance's .env
  *   node dist/tools/check-sap.js --list-companies  list SAP companies on the SQL server (dbName, name)
+ *   node dist/tools/check-sap.js --discover a,b    companies whose name or db contains a or b, with their warehouses
  *   node dist/tools/check-sap.js --no-sl           skip the Service Layer login
  *   node dist/tools/check-sap.js --missing         list serials that exist in the reference company but not in this one
  *   node dist/tools/check-sap.js --find T12345     look a code up in the reference company (SAP_LOOKUP_DATABASE)
@@ -54,6 +55,43 @@ async function listCompanies() {
     for (const row of r.recordset) console.log(`${String(row.dbName).padEnd(24)} ${row.cmpName}`);
   } finally {
     await pool.close();
+  }
+}
+
+/** READ-ONLY: find a company by part of its name or db name, and list its warehouses with stock, for a new instance. */
+async function discover(parts: string[]) {
+  const master = await connect('master');
+  let companies: { dbName: string; cmpName: string }[];
+  try {
+    companies = (await master.request().query('SELECT dbName, cmpName FROM [SBO-COMMON].dbo.SRGC ORDER BY dbName')).recordset;
+  } finally {
+    await master.close();
+  }
+  const hits = companies.filter((c) => parts.some((p) => `${c.dbName} ${c.cmpName}`.toLowerCase().includes(p.toLowerCase())));
+  if (!hits.length) {
+    fail(`no SAP company matches ${parts.join(' / ')} – all companies:`);
+    for (const c of companies) console.log(`      ${String(c.dbName).padEnd(24)} ${c.cmpName}`);
+    return;
+  }
+  for (const c of hits) {
+    const db = String(c.dbName).replace(/[^A-Za-z0-9_]/g, '');
+    console.log('');
+    ok(`company ${db} "${c.cmpName}"`);
+    const pool = await connect(db);
+    try {
+      // READ-ONLY: warehouses and how many items have stock in each
+      const r = await pool.request().query(`
+        SELECT W.WhsCode, W.WhsName, W.Inactive,
+               (SELECT COUNT(*) FROM OITW S WHERE S.WhsCode = W.WhsCode AND S.OnHand <> 0) AS items
+          FROM OWHS W ORDER BY W.WhsCode`);
+      for (const w of r.recordset) console.log(`      ${String(w.WhsCode).padEnd(8)} ${String(w.items).padStart(6)} items  ${w.Inactive === 'Y' ? '(inactive) ' : ''}${w.WhsName}`);
+      const withStock = r.recordset.filter((w) => w.items > 0 && w.Inactive !== 'Y').map((w) => w.WhsCode);
+      console.log(`      warehouses with stock: ${withStock.join(',') || '(none)'}`);
+    } catch (e) {
+      warn(`${db}: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      await pool.close();
+    }
   }
 }
 
@@ -231,6 +269,10 @@ async function main() {
     return;
   }
   if (has('list-companies')) return listCompanies();
+  if (has('discover')) {
+    const v = process.argv[process.argv.indexOf('--discover') + 1] ?? '';
+    return discover(v.split(',').map((s) => s.trim()).filter(Boolean));
+  }
   if (has('posting-schema')) return postingSchema();
 
   const need = ['SAP_SQL_DATABASE', ...(has('no-sl') ? [] : ['SL_URL', 'SL_COMPANY_DB', 'SL_USER', 'SL_PASSWORD'])].filter((k) => !env[k]);
