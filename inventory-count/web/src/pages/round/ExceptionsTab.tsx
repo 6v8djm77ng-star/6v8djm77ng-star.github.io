@@ -81,7 +81,14 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
             כמות <b>{num(item.qty)}</b> · מחסן {item.warehouse}
             {item.code ? <> · מק״ט <span dir="ltr">{item.code}</span></> : null}
             {item.barcode ? <> · ברקוד <span dir="ltr">{item.barcode}</span></> : null}
+            {item.serial ? <> · מס״ד <span dir="ltr">{item.serial}</span></> : null}
           </Typography>
+          {item.refSource && (
+            <Typography variant="body2" sx={{ color: tokens.accent }}>
+              התיאור נלקח מחברת {item.refSource}
+              {item.refItemCode ? <> (מק״ט <span dir="ltr">{item.refItemCode}</span>)</> : null}
+            </Typography>
+          )}
           <Typography variant="body2">
             דווח ע״י {item.userName}
             {item.zoneName ? ` · אזור ${item.zoneName}` : ''} · {dateTime(item.createdAt)}

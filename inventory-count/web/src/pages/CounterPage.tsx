@@ -33,6 +33,7 @@ import {
   type CountResult,
   type MyAction,
   type MyAssignment,
+  type ReferenceItem,
   type Round,
   type RoundStatus,
   type User,
@@ -754,13 +755,40 @@ function ExceptionForm({
   onDone: () => void;
 }) {
   const looksLikeBarcode = /^\d{8,14}$/.test(initialCode);
+  // T/M units (warehouse 3) are typed by their manufacturer serial: one serial = one unit.
+  const looksLikeSerial = /^[TM]\d{3,}$/i.test(initialCode);
   const [form, setForm] = useState({
-    code: looksLikeBarcode ? '' : initialCode,
+    code: looksLikeBarcode || looksLikeSerial ? '' : initialCode,
     barcode: looksLikeBarcode ? initialCode : '',
+    serial: looksLikeSerial ? initialCode.toUpperCase() : '',
     description: '',
-    qty: '',
+    qty: looksLikeSerial ? '1' : '',
     notes: '',
   });
+  // READ-ONLY: describe the unit from the reference company (TEST), so the counter does not type it.
+  const [ref, setRef] = useState<ReferenceItem | null>(null);
+  const reference = useQuery({
+    queryKey: ['reference', ctx.roundId, initialCode],
+    queryFn: () =>
+      api.get<{ item: ReferenceItem | null }>(
+        `/api/rounds/${ctx.roundId}/reference?code=${encodeURIComponent(initialCode)}${warehouseParam ? `&warehouse=${warehouseParam}` : ''}`,
+      ),
+    enabled: !!initialCode.trim() && online,
+    staleTime: Infinity,
+    retry: false,
+  });
+  useEffect(() => {
+    const item = reference.data?.item;
+    if (!item) return;
+    setRef(item);
+    setForm((f) => ({
+      ...f,
+      code: f.code || item.itemCode,
+      description: f.description || item.itemName,
+      ...(item.serial ? { serial: f.serial || item.serial, qty: '1' } : {}),
+    }));
+  }, [reference.data]);
+  const hasSerial = !!form.serial.trim();
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -789,6 +817,8 @@ function ExceptionForm({
         qty: Number(form.qty),
         notes: form.notes || undefined,
         photo: photo ?? undefined,
+        serial: form.serial.trim() || undefined,
+        ...(ref && form.description === ref.itemName ? { refSource: ref.source, refItemCode: ref.itemCode } : {}),
         ...(warehouseParam ? { warehouse: warehouseParam } : {}),
       }),
     onSuccess: onDone,
@@ -808,9 +838,30 @@ function ExceptionForm({
           <Typography variant="h3">פריט חריג – לא קיים ב-SAP</Typography>
           <Typography variant="body2">הפריט יישמר רק במערכת הספירה ויעבור לבדיקת מנהל. לא ייווצר פריט ב-SAP.</Typography>
         </Box>
+        {reference.isFetching && (
+          <Stack direction="row" spacing={1} alignItems="center">
+            <CircularProgress size={16} />
+            <Typography variant="body2">מחפש את הפריט בחברת TEST…</Typography>
+          </Stack>
+        )}
+        {ref && (
+          <Alert severity="info">
+            נמצא בחברת {ref.source}: מק״ט <span dir="ltr">{ref.itemCode}</span>. התיאור מולא אוטומטית – ודאו שהוא מתאים למוצר.
+          </Alert>
+        )}
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
           <TextField label="מק״ט (אם מופיע על המוצר)" value={form.code} onChange={set('code')} inputProps={{ dir: 'ltr' }} />
           <TextField label="ברקוד" value={form.barcode} onChange={set('barcode')} inputProps={{ dir: 'ltr', inputMode: 'numeric' }} />
+          <TextField
+            label="מס״ד (T/M)"
+            value={form.serial}
+            onChange={(e) => {
+              const serial = e.target.value.toUpperCase();
+              setForm({ ...form, serial, ...(serial.trim() ? { qty: '1' } : {}) });
+            }}
+            inputProps={{ dir: 'ltr' }}
+            helperText={hasSerial ? 'מס״ד = יחידה אחת' : undefined}
+          />
         </Box>
         <TextField label="תיאור הפריט" required value={form.description} onChange={set('description')} autoFocus />
         <TextField
@@ -818,6 +869,7 @@ function ExceptionForm({
           required
           value={form.qty}
           onChange={(e) => setForm({ ...form, qty: e.target.value.replace(/\D/g, '').slice(0, 7) })}
+          disabled={hasSerial}
           inputProps={{ inputMode: 'numeric', style: { fontSize: '1.4rem', fontWeight: 700 } }}
         />
         <TextField label="הערות" value={form.notes} onChange={set('notes')} multiline minRows={2} />

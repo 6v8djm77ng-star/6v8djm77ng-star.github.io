@@ -24,6 +24,16 @@ export interface StockMovement {
   createdAt: string | null;
 }
 
+/** An item found in a reference company (e.g. TEST) for something that is not in the counted company. */
+export interface ReferenceItem {
+  itemCode: string;
+  itemName: string;
+  /** Set when the code matched a serial (DistNumber or manufacturer serial). */
+  serial: string | null;
+  /** Label of the reference company, e.g. "TEST". */
+  source: string;
+}
+
 export interface InventoryCountingInput {
   reference: string;
   countDate: string; // YYYY-MM-DD
@@ -38,6 +48,8 @@ export interface SapGateway {
   readonly mode: 'mock' | 'live';
   loadSnapshot(warehouses: string[]): Promise<{ rows: SnapshotRow[]; lastTransNum: number }>;
   getMovementsSince(warehouses: string[], transNum: number): Promise<StockMovement[]>;
+  /** READ-ONLY lookup in the reference company. Optional: null when not configured or not found. */
+  lookupReference?(code: string): Promise<ReferenceItem | null>;
   createInventoryCounting(input: InventoryCountingInput): Promise<{ docEntry: number; docNum: number }>;
   close(): Promise<void>;
 }

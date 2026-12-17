@@ -179,6 +179,13 @@ const migrations: string[] = [
   CREATE UNIQUE INDEX ux_action_serial ON count_actions(round_id, warehouse, item_code, serial, type)
     WHERE serial IS NOT NULL AND status = 'saved';
   `,
+  // v4: exception items may carry the unit's serial and where their description came from (e.g. TEST).
+  `
+  ALTER TABLE exception_items ADD COLUMN serial TEXT;
+  ALTER TABLE exception_items ADD COLUMN ref_source TEXT;
+  ALTER TABLE exception_items ADD COLUMN ref_item_code TEXT;
+  CREATE INDEX ix_exception_serial ON exception_items(round_id, serial COLLATE NOCASE) WHERE serial IS NOT NULL;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

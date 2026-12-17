@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { InventoryCountingInput, SapGateway, SnapshotRow, StockMovement } from './types.js';
+import type { InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
 
 /**
  * Optional real-data file for demo mode (written by tools/extract-mock-items).
@@ -69,6 +69,10 @@ export class MockSapGateway implements SapGateway {
   private movements: StockMovement[] = [];
   private transNum = 500000;
   private docEntry = 900;
+  /** Demo/test reference company (stands in for TEST). */
+  readonly referenceItems: ReferenceItem[] = [
+    { itemCode: 'T-DEMO-1', itemName: 'מקרר דמו – קיים רק בחברת TEST', serial: 'T999001', source: 'TEST' },
+  ];
   readonly createdDocuments: (InventoryCountingInput & { docEntry: number })[] = [];
 
   constructor(dataFile?: string) {
@@ -88,6 +92,14 @@ export class MockSapGateway implements SapGateway {
 
   async getMovementsSince(warehouses: string[], transNum: number) {
     return this.movements.filter((m) => m.transNum > transNum && warehouses.includes(m.warehouse));
+  }
+
+  async lookupReference(code: string) {
+    const c = code.trim().toLowerCase();
+    const bySerial = this.referenceItems.find((r) => r.serial?.toLowerCase() === c);
+    if (bySerial) return { ...bySerial };
+    const byCode = this.referenceItems.find((r) => r.itemCode.toLowerCase() === c);
+    return byCode ? { ...byCode, serial: null } : null;
   }
 
   async createInventoryCounting(input: InventoryCountingInput) {

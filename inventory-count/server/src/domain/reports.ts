@@ -124,7 +124,9 @@ export class ReportService {
               t('מחסן', 'warehouse', 8),
               t('מק"ט', 'code', 16),
               t('ברקוד', 'barcode', 16),
+              t('מס"ד', 'serial', 14),
               t('תיאור', 'description', 36),
+              t('מקור התיאור', 'refSource', 12),
               n('כמות', 'qty', 8),
               t('הערות', 'notes', 30),
               t('סופר', 'userName', 16),
@@ -138,7 +140,9 @@ export class ReportService {
               warehouse: e.warehouse as string,
               code: (e.code as string) ?? '',
               barcode: (e.barcode as string) ?? '',
+              serial: (e.serial as string) ?? '',
               description: e.description as string,
+              refSource: (e.refSource as string) ?? '',
               qty: e.qty as number,
               notes: (e.notes as string) ?? '',
               userName: e.userName as string,
@@ -204,6 +208,7 @@ export class ReportService {
           foundHe: r.found ? r.found.replace(/ · (.+)$/, (_m, d: string) => ` · ${fmtDate(d)}`) : '',
         });
         const extra = (this.review.exceptions(roundId) as Record<string, unknown>[]).filter((e) => {
+          if (e.serial) return true; // a unit by serial that is not in the counted company
           const code = String(e.code ?? '').trim();
           return code && !this.db.prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND item_code=? LIMIT 1').get(roundId, code);
         });
@@ -211,9 +216,10 @@ export class ReportService {
           { name: 'חסרים (ב-SAP ולא נמצאו)', columns: cols, rows: expected.filter((r) => !r.found).map(toRow) },
           {
             name: 'עודפים (נמצאו ולא קיימים ב-SAP)',
-            columns: [t('מחסן', 'warehouse', 8), t('מס"ד / קוד שהוקלד', 'code', 18), t('תיאור', 'description', 36), t('סופר', 'userName', 16), t('דווח', 'createdAt', 18)],
+            columns: [t('מחסן', 'warehouse', 8), t('מס"ד', 'serial', 14), t('קוד', 'code', 14), t('תיאור', 'description', 36), t('סופר', 'userName', 16), t('דווח', 'createdAt', 18)],
             rows: extra.map((e) => ({
               warehouse: e.warehouse as string,
+              serial: (e.serial as string) ?? '',
               code: (e.code as string) ?? '',
               description: e.description as string,
               userName: e.userName as string,

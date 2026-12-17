@@ -2,7 +2,7 @@ import sql from 'mssql';
 import { groupSerials, serialsQuery } from './serials-sql.js';
 import https from 'node:https';
 import type { Config } from '../config.js';
-import type { InventoryCountingInput, SapGateway, SnapshotRow, StockMovement } from './types.js';
+import type { InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
 import type { SerialNo } from './types.js';
 
 /**
@@ -13,6 +13,7 @@ import type { SerialNo } from './types.js';
 export class LiveSapGateway implements SapGateway {
   readonly mode = 'live' as const;
   private pool: Promise<sql.ConnectionPool>;
+  private lookupPool: Promise<sql.ConnectionPool> | null = null;
   private slSession: { cookie: string; expires: number } | null = null;
   private agent: https.Agent;
 
@@ -92,6 +93,54 @@ export class LiveSapGateway implements SapGateway {
       };
     });
     return { rows, lastTransNum };
+  }
+
+  /** READ-ONLY: the reference company (e.g. TEST_OIG) on the same SQL server, opened on first use. */
+  private lookupRequest() {
+    const db = this.cfg.SAP_LOOKUP_DATABASE;
+    if (!db) return null;
+    this.lookupPool ??= new sql.ConnectionPool({
+      server: this.cfg.SAP_SQL_SERVER!,
+      database: db,
+      user: this.cfg.SAP_SQL_USER!,
+      password: this.cfg.SAP_SQL_PASSWORD!,
+      options: { encrypt: this.cfg.SAP_SQL_ENCRYPT, trustServerCertificate: true, readOnlyIntent: true },
+      pool: { max: 2 },
+      requestTimeout: 15000,
+    })
+      .connect()
+      .catch((e) => {
+        this.lookupPool = null; // retry on the next lookup
+        throw e;
+      });
+    return this.lookupPool.then((p) => p.request());
+  }
+
+  async lookupReference(code: string): Promise<ReferenceItem | null> {
+    const reqP = this.lookupRequest();
+    if (!reqP) return null;
+    const req = await reqP;
+    req.input('c', sql.NVarChar(64), code.trim());
+    // READ-ONLY: serial (DistNumber / manufacturer serial) first, then item code, then barcode.
+    const r = await req.query(`
+      SELECT TOP 1 ItemCode, ItemName, Serial FROM (
+        SELECT S.ItemCode, I.ItemName, ISNULL(NULLIF(S.MnfSerial,''), S.DistNumber) AS Serial, 1 AS Rnk
+          FROM OSRN S WITH (NOLOCK) JOIN OITM I WITH (NOLOCK) ON I.ItemCode = S.ItemCode
+         WHERE S.DistNumber = @c OR S.MnfSerial = @c
+        UNION ALL
+        SELECT I.ItemCode, I.ItemName, NULL, 2 FROM OITM I WITH (NOLOCK) WHERE I.ItemCode = @c OR I.CodeBars = @c
+        UNION ALL
+        SELECT I.ItemCode, I.ItemName, NULL, 3
+          FROM OBCD B WITH (NOLOCK) JOIN OITM I WITH (NOLOCK) ON I.ItemCode = B.ItemCode WHERE B.BcdCode = @c
+      ) X ORDER BY Rnk`);
+    const row = r.recordset[0];
+    if (!row) return null;
+    return {
+      itemCode: String(row.ItemCode),
+      itemName: String(row.ItemName ?? ''),
+      serial: row.Serial ? String(row.Serial) : null,
+      source: this.cfg.SAP_LOOKUP_LABEL,
+    };
   }
 
   async getMovementsSince(warehouses: string[], transNum: number): Promise<StockMovement[]> {
@@ -189,6 +238,7 @@ export class LiveSapGateway implements SapGateway {
   }
 
   async close() {
+    if (this.lookupPool) await (await this.lookupPool.catch(() => null))?.close();
     await (await this.pool).close();
   }
 }

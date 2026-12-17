@@ -4,6 +4,7 @@ import { AppError } from './errors.js';
 import { decodePhoto } from './photos.js';
 import type { RoundService, RoundStatus } from './rounds.js';
 import type { User } from './users.js';
+import type { ReferenceItem } from '../sap/types.js';
 
 export type ActionType = 'count' | 'recount' | 'correction';
 export type Comparison = 'higher' | 'lower' | 'match';
@@ -59,7 +60,24 @@ export class CountingService {
   constructor(
     private db: Db,
     private rounds: RoundService,
+    private referenceSource?: (code: string) => Promise<ReferenceItem | null>,
   ) {}
+
+  /**
+   * READ-ONLY: describes something the counter found that is not in the counted company, from the
+   * reference company (TEST). Never creates anything in SAP. A failing lookup just returns nothing.
+   */
+  async referenceLookup(user: User, roundId: number, code: string, warehouse?: string) {
+    this.context(user, roundId, warehouse); // same access as counting
+    const c = code.trim();
+    if (!this.referenceSource || c.length < 2 || c.length > 64) return { item: null, available: !!this.referenceSource };
+    try {
+      return { item: await this.referenceSource(c), available: true };
+    } catch (e) {
+      console.warn('[sap] reference lookup failed:', e instanceof Error ? e.message : e);
+      return { item: null, available: false };
+    }
+  }
 
   /** Resolves where this user counts. Counters must be assigned; managers may count any round warehouse. */
   context(user: User, roundId: number, warehouse?: string): Ctx {
@@ -432,6 +450,9 @@ export class CountingService {
       qty: number;
       notes?: string;
       photo?: string;
+      serial?: string;
+      refSource?: string;
+      refItemCode?: string;
     },
   ) {
     if (!UUID.test(input.id)) throw new AppError('VALIDATION', 'מזהה פעולה לא תקין');
@@ -447,13 +468,22 @@ export class CountingService {
     if (!input.description?.trim()) throw new AppError('VALIDATION', 'חובה לתאר את הפריט');
     const qty = Number(input.qty);
     if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_QTY) throw new AppError('VALIDATION', 'כמות לא תקינה');
+    const serial = input.serial?.trim() || null;
+    if (serial) {
+      if (qty !== 1) throw new AppError('VALIDATION', 'פריט עם מס״ד נספר כיחידה אחת');
+      const dup = this.db
+        .prepare('SELECT 1 FROM exception_items WHERE round_id=? AND serial=? COLLATE NOCASE')
+        .get(roundId, serial);
+      if (dup) throw new AppError('CONFLICT', `המס״ד ${serial} כבר דווח כפריט חריג בסבב הזה`);
+    }
     // Validate the photo before writing anything, so a bad image never leaves a half-saved item.
     const photo = input.photo ? decodePhoto(input.photo) : null;
     this.db.transaction(() => {
       this.db
         .prepare(
-          `INSERT INTO exception_items (id, round_id, warehouse, zone_id, user_id, code, barcode, description, qty, notes)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO exception_items (id, round_id, warehouse, zone_id, user_id, code, barcode, description, qty, notes,
+                                        serial, ref_source, ref_item_code)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           input.id,
@@ -466,6 +496,9 @@ export class CountingService {
           input.description.trim(),
           qty,
           input.notes?.trim() || null,
+          serial,
+          input.refSource?.trim() || null,
+          input.refItemCode?.trim() || null,
         );
       if (photo) {
         this.db

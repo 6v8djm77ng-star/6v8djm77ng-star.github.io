@@ -5,6 +5,7 @@
  *   node dist/tools/check-sap.js                   check this instance's .env
  *   node dist/tools/check-sap.js --list-companies  list SAP companies on the SQL server (dbName, name)
  *   node dist/tools/check-sap.js --no-sl           skip the Service Layer login
+ *   node dist/tools/check-sap.js --find T12345     look a code up in the reference company (SAP_LOOKUP_DATABASE)
  *
  * Prints OK / WARN / FAIL lines and never prints a password. Exit code 1 when any check fails.
  */
@@ -48,6 +49,29 @@ async function listCompanies() {
     // READ-ONLY: SAP's company registry
     const r = await pool.request().query('SELECT dbName, cmpName FROM [SBO-COMMON].dbo.SRGC ORDER BY dbName');
     for (const row of r.recordset) console.log(`${String(row.dbName).padEnd(24)} ${row.cmpName}`);
+  } finally {
+    await pool.close();
+  }
+}
+
+async function checkLookup() {
+  const db = env.SAP_LOOKUP_DATABASE!;
+  const pool = await connect(db);
+  try {
+    // READ-ONLY
+    const r = (await pool.request().query('SELECT (SELECT TOP 1 CompnyName FROM OADM) AS company, (SELECT COUNT(*) FROM OSRN) AS serials')).recordset[0];
+    ok(`reference company ${db} ("${r.company}") readable – ${r.serials} serials`);
+    const code = process.argv[process.argv.indexOf('--find') + 1];
+    if (has('find') && code) {
+      const req = pool.request();
+      req.input('c', sql.NVarChar(64), code);
+      const f = (
+        await req.query(`SELECT TOP 1 S.ItemCode, I.ItemName, S.MnfSerial, S.DistNumber FROM OSRN S JOIN OITM I ON I.ItemCode=S.ItemCode
+                         WHERE S.DistNumber=@c OR S.MnfSerial=@c`)
+      ).recordset[0];
+      if (f) ok(`found ${code} in ${db}: ${f.ItemCode} "${f.ItemName}" (serial ${f.DistNumber}, mnf ${f.MnfSerial ?? ''})`);
+      else warn(`${code} not found as a serial in ${db}`);
+    }
   } finally {
     await pool.close();
   }
@@ -156,6 +180,8 @@ async function main() {
     fail(`SAP_SQL_DATABASE (${env.SAP_SQL_DATABASE}) and SL_COMPANY_DB (${env.SL_COMPANY_DB}) differ: reads and writes would hit different companies`);
   }
   if (env.SAP_SQL_DATABASE) await checkSql().catch((e) => fail(`SQL: ${e instanceof Error ? e.message : e}`));
+  if (env.SAP_LOOKUP_DATABASE) await checkLookup().catch((e) => warn(`reference company ${env.SAP_LOOKUP_DATABASE}: ${e instanceof Error ? e.message : e}`));
+  else warn('SAP_LOOKUP_DATABASE is empty: unknown units will not get a description from TEST');
   if (!has('no-sl') && env.SL_URL && env.SL_USER && env.SL_PASSWORD) {
     await checkServiceLayer().catch((e) => fail(`Service Layer at ${env.SL_URL}: ${e instanceof Error ? e.message : e}`));
   }

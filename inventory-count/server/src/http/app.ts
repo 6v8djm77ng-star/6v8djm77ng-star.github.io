@@ -32,7 +32,7 @@ export interface Services {
 export function createServices(db: Db, sap: SapGateway, cfg: Pick<Config, 'warehouses'>): Services {
   const users = new UserService(db);
   const rounds = new RoundService(db, sap, cfg.warehouses);
-  const counting = new CountingService(db, rounds);
+  const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds);
   const reports = new ReportService(db, rounds, review);
   return { users, rounds, counting, review, reports };
@@ -152,6 +152,10 @@ export async function buildApp(opts: {
     const body = z.object({ reason: z.string().min(1).max(500) }).parse(req.body);
     return s.counting.cancel(u(req), actionId, body.reason);
   });
+  app.get('/api/rounds/:id/reference', anyUser, async (req) => {
+    const q = z.object({ code: z.string().max(64), warehouse: z.string().optional() }).parse(req.query);
+    return s.counting.referenceLookup(u(req), roundId(req), q.code, q.warehouse);
+  });
   // Larger body limit only here: the optional photo is sent inline (compressed on the device, max 3MB decoded).
   app.post('/api/rounds/:id/exceptions', { ...anyUser, bodyLimit: 5 * 1024 * 1024 }, async (req) => {
     const body = z
@@ -164,6 +168,9 @@ export async function buildApp(opts: {
         qty: z.number(),
         notes: z.string().max(500).optional(),
         photo: z.string().max(4_500_000).optional(),
+        serial: z.string().max(64).optional(),
+        refSource: z.string().max(20).optional(),
+        refItemCode: z.string().max(64).optional(),
       })
       .parse(req.body);
     return s.counting.reportException(u(req), roundId(req), body);

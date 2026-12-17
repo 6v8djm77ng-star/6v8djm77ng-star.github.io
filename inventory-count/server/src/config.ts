@@ -35,6 +35,9 @@ const schema = z.object({
   SAP_SQL_PASSWORD: z.string().optional(),
   SAP_SQL_ENCRYPT: bool,
   SL_URL: z.string().optional(),
+  // Optional READ-ONLY reference company (e.g. TEST_OIG): describes items that are missing in the counted company.
+  SAP_LOOKUP_DATABASE: z.string().optional(),
+  SAP_LOOKUP_LABEL: z.string().default('TEST'),
   SL_COMPANY_DB: z.string().optional(),
   SL_USER: z.string().optional(),
   SL_PASSWORD: z.string().optional(),

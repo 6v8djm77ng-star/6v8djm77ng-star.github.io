@@ -192,11 +192,21 @@ export interface ItemHistory {
   recounts: { id: number; note: string | null; status: string; createdAt: string; createdBy: string; assignedTo: string | null }[];
   approval: { approvedQty: number; note: string | null; approvedAt: string; approvedBy: string } | null;
 }
+/** Item found in the reference company (TEST) for a code that is missing in the counted company. */
+export interface ReferenceItem {
+  itemCode: string;
+  itemName: string;
+  serial: string | null;
+  source: string;
+}
 export interface ExceptionItem {
   id: string;
   warehouse: string;
   code: string | null;
   barcode: string | null;
+  serial: string | null;
+  refSource: string | null;
+  refItemCode: string | null;
   description: string;
   qty: number;
   notes: string | null;

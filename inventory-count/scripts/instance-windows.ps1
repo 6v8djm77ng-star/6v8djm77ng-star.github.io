@@ -4,6 +4,7 @@
 #   -Step install   download the app, create .env (asks for the SAP Service Layer user + admin PIN), run the check
 #   -Step list      list SAP companies on the SQL server (read-only)
 #   -Step check     read-only check of this instance's SAP settings (SQL + Service Layer login/logout)
+#                   add -Find T12345 to look a serial up in the TEST company
 #   -Step start     check, then start in the background and on every logon
 #   -Step stop      stop it and remove the logon start (data and settings are kept)
 #   -Step publish   HTTPS for phones via Tailscale serve (camera scanning)
@@ -14,15 +15,17 @@ param(
   [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko')][string]$Slug,
   [Parameter(Mandatory = $true)][ValidateSet('install', 'list', 'check', 'start', 'stop', 'publish', 'status')][string]$Step,
   [string]$Db = '',
-  [string]$Warehouses = ''
+  [string]$Warehouses = '',
+  [string]$LookupDb = '',
+  [string]$Find = ''
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 function He([int[]]$codes) { -join ($codes | ForEach-Object { [char]$_ }) }
 $defs = @{
-  oig   = @{ Port = 8081; Serve = 443;   Db = 'SAP_OIG'; Name = (He 0x5D0,0x5D5,0x2E,0x5D0,0x5D9,0x2E,0x5D2,0x27,0x5D9,0x2E) }
-  uniko = @{ Port = 8082; Serve = 10000; Db = '';        Name = (He 0x5D9,0x5D5,0x5E0,0x5D9,0x5E7,0x5D5) }
+  oig   = @{ Port = 8081; Serve = 443;   Db = 'SAP_OIG'; Lookup = 'TEST_OIG'; Name = (He 0x5D0,0x5D5,0x2E,0x5D0,0x5D9,0x2E,0x5D2,0x27,0x5D9,0x2E) }
+  uniko = @{ Port = 8082; Serve = 10000; Db = '';        Lookup = ''; Name = (He 0x5D9,0x5D5,0x5E0,0x5D9,0x5E7,0x5D5) }
 }
 $d = $defs[$Slug]
 $app = "C:\apps\inventory-count-$Slug"
@@ -84,6 +87,7 @@ switch ($Step) {
         if (-not $demo[$k]) { Write-Host "$k is missing in $demoEnv - add it to $envFile by hand" -ForegroundColor Yellow }
       }
       $db = if ($Db) { $Db } else { $d.Db }
+      $lookup = if ($LookupDb) { $LookupDb } else { $d.Lookup }
       $wh = if ($Warehouses) { $Warehouses } elseif ($Slug -eq 'oig' -and $demo['WAREHOUSES']) { $demo['WAREHOUSES'] } else { '' }
       $slUrl = if ($demo['SL_URL']) { $demo['SL_URL'] } else { 'https://192.168.0.220:50000/b1s/v1' }
       Write-Host ''
@@ -99,6 +103,7 @@ switch ($Step) {
         'SAP_MODE=live',
         "SAP_SQL_SERVER=$($demo['SAP_SQL_SERVER'])", "SAP_SQL_DATABASE=$db",
         "SAP_SQL_USER=$($demo['SAP_SQL_USER'])", "SAP_SQL_PASSWORD=$($demo['SAP_SQL_PASSWORD'])",
+        "SAP_LOOKUP_DATABASE=$lookup", 'SAP_LOOKUP_LABEL=TEST',
         "SAP_SQL_ENCRYPT=$(if ($demo['SAP_SQL_ENCRYPT']) { $demo['SAP_SQL_ENCRYPT'] } else { 'false' })",
         "SL_URL=$slUrl", "SL_COMPANY_DB=$db", "SL_USER=$slUser", "SL_PASSWORD=$slPass",
         "SL_TLS_VERIFY=$(if ($demo['SL_TLS_VERIFY']) { $demo['SL_TLS_VERIFY'] } else { 'false' })",
@@ -114,7 +119,10 @@ switch ($Step) {
     Write-Host "Next: fix any FAIL in $envFile (notepad), run -Step check again, then -Step start." -ForegroundColor Yellow
   }
   'list' { [void](Check @('--list-companies')) }
-  'check' { if ((Check @()) -ne 0) { exit 1 } }
+  'check' {
+    $a = @(); if ($Find) { $a = @('--find', $Find) }
+    if ((Check $a) -ne 0) { exit 1 }
+  }
   'start' {
     if (Health) { Write-Host "Already running on port $($d.Port)" -ForegroundColor Yellow; exit 0 }
     if ((Check @()) -ne 0) { Write-Host 'CHECK FAILED - not started' -ForegroundColor Red; exit 1 }

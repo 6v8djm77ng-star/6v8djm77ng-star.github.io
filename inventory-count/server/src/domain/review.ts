@@ -276,7 +276,7 @@ export class ReviewService {
   exceptions(roundId: number) {
     return this.db
       .prepare(
-        `SELECT e.id, e.warehouse, e.code, e.barcode, e.description, e.qty, e.notes, e.review_status AS reviewStatus,
+        `SELECT e.id, e.warehouse, e.code, e.barcode, e.serial, e.ref_source AS refSource, e.ref_item_code AS refItemCode, e.description, e.qty, e.notes, e.review_status AS reviewStatus,
                 e.review_note AS reviewNote, e.created_at AS createdAt, u.display_name AS userName, z.name AS zoneName,
                 ru.display_name AS reviewedBy, e.reviewed_at AS reviewedAt,
                 EXISTS (SELECT 1 FROM exception_photos p WHERE p.exception_id=e.id) AS hasPhoto
