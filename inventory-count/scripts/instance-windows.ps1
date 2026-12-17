@@ -2,6 +2,7 @@
 # No admin rights needed. The demo instance (C:\apps\inventory-count-app, port 8080) is not touched.
 #
 #   -Step install   download the app, create .env (asks for the SAP Service Layer user + admin PIN), run the check
+#   -Step edit      open .env in Notepad (Hebrew SAP user names are safe there), then run the check
 #   -Step list      list SAP companies on the SQL server (read-only)
 #   -Step check     read-only check of this instance's SAP settings (SQL + Service Layer login/logout)
 #                   add -Find T12345 to look a serial up in the TEST company
@@ -13,7 +14,7 @@
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI. Hebrew is built from char codes.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko')][string]$Slug,
-  [Parameter(Mandatory = $true)][ValidateSet('install', 'list', 'check', 'start', 'stop', 'publish', 'status')][string]$Step,
+  [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'check', 'start', 'stop', 'publish', 'status')][string]$Step,
   [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
@@ -60,7 +61,8 @@ function NodeExe {
 }
 function Check([string[]]$extra) {
   Push-Location $server
-  try { & (NodeExe) dist\tools\check-sap.js @extra; return $LASTEXITCODE } finally { Pop-Location }
+  # Out-Host: otherwise the check's output becomes this function's return value and is swallowed.
+  try { & (NodeExe) dist\tools\check-sap.js @extra | Out-Host; return $LASTEXITCODE } finally { Pop-Location }
 }
 function Health {
   try { Invoke-RestMethod "http://127.0.0.1:$($d.Port)/api/health" -TimeoutSec 5 } catch { $null }
@@ -119,6 +121,13 @@ switch ($Step) {
     [void](Check @())
     Write-Host ''
     Write-Host "Next: fix any FAIL in $envFile (notepad), run -Step check again, then -Step start." -ForegroundColor Yellow
+  }
+  'edit' {
+    if (-not (Test-Path $envFile)) { Write-Host 'NOT INSTALLED - run -Step install first' -ForegroundColor Red; exit 1 }
+    Write-Host 'Fill SL_USER and SL_PASSWORD, save (Ctrl+S) and close Notepad.' -ForegroundColor Cyan
+    Start-Process notepad.exe -ArgumentList "`"$envFile`"" -Wait
+    Write-Host '== read-only SAP check' -ForegroundColor Cyan
+    [void](Check @())
   }
   'list' { [void](Check @('--list-companies')) }
   'check' {
