@@ -30,6 +30,12 @@ const DOC_TYPES: Record<number, string> = {
   202: 'הוראת ייצור',
   10000071: 'רישום ספירת מלאי',
 };
+// OITL has no user: the user and comments come from the document header (UserSign -> OUSR).
+const HEADERS: [number, string][] = [[59, 'OIGN'], [60, 'OIGE'], [16, 'ORDN'], [20, 'OPDN'], [21, 'ORPD'], [15, 'ODLN'], [13, 'OINV'], [14, 'ORIN'], [18, 'OPCH'], [67, 'OWTR']];
+const HEADER_JOIN = `
+        LEFT JOIN (${HEADERS.map(([t, tbl]) => `SELECT ${t} AS ObjType, DocEntry, UserSign, CAST(Comments AS NVARCHAR(254)) AS Comments FROM ${tbl} WITH (NOLOCK)`).join(' UNION ALL ')}) H
+               ON H.ObjType = f.DocType AND H.DocEntry = f.DocEntry
+        LEFT JOIN OUSR U WITH (NOLOCK) ON U.USERID = H.UserSign`;
 const TEST_LIKE = /(TEST|E2E|DEMO|BLKTEST|VALTEST)/i;
 
 type Row = {
@@ -43,6 +49,7 @@ type Row = {
   DocDate: Date | null;
   LocCode: string | null;
   UserName: string | null;
+  Comments: string | null;
   QtyInTest: number;
   WhsInTest: string | null;
   ProdSerialSameMnf: string | null;
@@ -88,13 +95,13 @@ async function main() {
                             WHERE P.ItemCode = T.ItemCode AND P.DistNumber = T.DistNumber)
       ),
       first_in AS (
-        SELECT I1.ItemCode, I1.SysNumber, L.DocType, L.DocNum, L.DocDate, L.LocCode, ${withUser ? 'L.CreatedBy' : 'NULL AS CreatedBy'},
+        SELECT I1.ItemCode, I1.SysNumber, L.DocType, L.DocEntry, L.DocNum, L.DocDate, L.LocCode,
                ROW_NUMBER() OVER (PARTITION BY I1.ItemCode, I1.SysNumber ORDER BY L.LogEntry) AS rn
           FROM ITL1 I1 WITH (NOLOCK) JOIN OITL L WITH (NOLOCK) ON L.LogEntry = I1.LogEntry
          WHERE I1.Quantity > 0
       )
       SELECT m.ItemCode, I.ItemName, m.DistNumber, NULLIF(m.MnfSerial, '') AS MnfSerial, m.CreateDate AS SerialCreated,
-             f.DocType, f.DocNum, f.DocDate, f.LocCode, ${withUser ? 'U.U_NAME' : 'NULL'} AS UserName,
+             f.DocType, f.DocNum, f.DocDate, f.LocCode, ${withUser ? 'U.U_NAME' : 'NULL'} AS UserName, ${withUser ? 'H.Comments' : 'NULL'} AS Comments,
              ISNULL((SELECT SUM(Q.Quantity) FROM OSRQ Q WITH (NOLOCK) WHERE Q.ItemCode = m.ItemCode AND Q.SysNumber = m.SysNumber), 0) AS QtyInTest,
              (SELECT TOP 1 Q.WhsCode FROM OSRQ Q WITH (NOLOCK) WHERE Q.ItemCode = m.ItemCode AND Q.SysNumber = m.SysNumber AND Q.Quantity > 0) AS WhsInTest,
              (SELECT TOP 1 P.DistNumber FROM [${own}].dbo.OSRN P WITH (NOLOCK)
@@ -104,20 +111,20 @@ async function main() {
         FROM miss m
         JOIN OITM I WITH (NOLOCK) ON I.ItemCode = m.ItemCode
         LEFT JOIN first_in f ON f.ItemCode = m.ItemCode AND f.SysNumber = m.SysNumber AND f.rn = 1
-        ${withUser ? 'LEFT JOIN OUSR U WITH (NOLOCK) ON U.USERID = f.CreatedBy' : ''}
+        ${withUser ? HEADER_JOIN : ''}
        ORDER BY ISNULL(f.DocDate, m.CreateDate) DESC`;
     let res;
     try {
       res = await pool.request().query(query(true));
     } catch (e) {
-      // Older schemas without OITL.CreatedBy: same report, without the user column.
+      // If a document table is missing in this schema: same report, without user and comments.
       console.log(`WARN  user column unavailable (${e instanceof Error ? e.message : e}) – report without users`);
       res = await pool.request().query(query(false));
     }
     const rows = res.recordset as Row[];
 
     const cols = ['קטגוריה', 'מק"ט', 'תיאור', 'מס"ד', 'מס"ד יצרן', 'סוג מסמך ב-TEST', 'מס׳ מסמך', 'תאריך מסמך', 'משתמש', 'מחסן קליטה',
-      'במלאי ב-TEST', 'מחסן ב-TEST', 'מס"ד ב-SAP עם אותו מס"ד יצרן', 'המסמך קיים ב-SAP'];
+      'במלאי ב-TEST', 'מחסן ב-TEST', 'מס"ד ב-SAP עם אותו מס"ד יצרן', 'המסמך קיים ב-SAP', 'הערות המסמך'];
     const lines = [cols.join(',')];
     const byCat = new Map<string, number>();
     const realBy = new Map<string, number>();
@@ -131,7 +138,7 @@ async function main() {
       }
       lines.push(
         [cat, r.ItemCode, r.ItemName, r.DistNumber, r.MnfSerial, docName, r.DocNum, day(r.DocDate), r.UserName, r.LocCode,
-          r.QtyInTest, r.WhsInTest, r.ProdSerialSameMnf, r.DocInProd ? 'כן' : 'לא'].map(csv).join(','),
+          r.QtyInTest, r.WhsInTest, r.ProdSerialSameMnf, r.DocInProd ? 'כן' : 'לא', r.Comments].map(csv).join(','),
       );
     }
 
