@@ -89,8 +89,8 @@ switch ($Step) {
     Expand-Archive "$tmp\app.zip" "$tmp\x" -Force
     if (-not (Test-Path "$tmp\x\inventory-count\server\dist\tools\check-sap.js")) { Write-Host 'DOWNLOAD BAD - nothing changed' -ForegroundColor Red; exit 1 }
     New-Item -ItemType Directory -Force $app | Out-Null
-    robocopy "$tmp\x\inventory-count" $app /E /XD data logs /XF .env /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { Write-Host 'COPY FAILED' -ForegroundColor Red; exit 1 }
+    robocopy "$tmp\x\inventory-count" $app /E /XD data logs /XF .env /R:3 /W:5 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { Write-Host "COPY FAILED - a file is probably locked by the running instance. Run -Step stop, then -Step install again, then -Step start" -ForegroundColor Red; exit 1 }
 
     if (Test-Path $envFile) {
       Write-Host ".env already exists - kept as is: $envFile" -ForegroundColor Yellow
