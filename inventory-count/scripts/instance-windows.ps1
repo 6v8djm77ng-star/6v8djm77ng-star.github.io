@@ -19,7 +19,9 @@ param(
   [string]$Warehouses = '',
   [string]$LookupDb = '',
   [string]$Find = '',
-  [switch]$Missing
+  [switch]$Missing,
+  # Git commit (or branch) to download the app from. A commit avoids GitHub's 5-minute cache of the branch.
+  [string]$Ref = 'claude/busy-knuth-z8wbly'
 )
 $ErrorActionPreference = 'Stop'
 # Hebrew from the check shows correctly instead of mojibake
@@ -36,7 +38,7 @@ $app = "C:\apps\inventory-count-$Slug"
 $server = "$app\server"
 $envFile = "$server\.env"
 $demoEnv = 'C:\apps\inventory-count-app\server\.env'
-$zipUrl = 'https://raw.githubusercontent.com/6v8djm77ng-star/6v8djm77ng-star.github.io/claude/busy-knuth-z8wbly/inventory-count/release/inventory-count-win.zip'
+$zipUrl = "https://raw.githubusercontent.com/6v8djm77ng-star/6v8djm77ng-star.github.io/$Ref/inventory-count/release/inventory-count-win.zip"
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) "Inventory Count $Slug.vbs"
 $runCmd = "$app\run-server.cmd"
 
