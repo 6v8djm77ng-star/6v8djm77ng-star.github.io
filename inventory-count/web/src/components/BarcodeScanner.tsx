@@ -91,16 +91,5 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
 }
 
 /** Fallback for plain HTTP: open the camera app, take a photo, decode the barcode from it. */
-export async function decodeBarcodeFromPhoto(file: File): Promise<string> {
-  const reader = await loadReader();
-  const url = URL.createObjectURL(file);
-  try {
-    const result = await reader.decodeFromImageUrl(url);
-    return result.getText();
-  } catch {
-    throw new Error('לא זוהה ברקוד בתמונה. צלמו שוב מקרוב, ישר ובאור טוב.');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+export { decodeBarcodeFromPhoto } from './photoDecode';
 
