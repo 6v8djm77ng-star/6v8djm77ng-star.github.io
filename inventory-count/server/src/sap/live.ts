@@ -143,6 +143,41 @@ export class LiveSapGateway implements SapGateway {
     };
   }
 
+  async createItemFromReference(itemCode: string) {
+    const reqP = this.lookupRequest();
+    if (!reqP) throw new Error('לא הוגדרה חברת TEST (SAP_LOOKUP_DATABASE)');
+    // READ-ONLY: the item as it is in the reference company.
+    const tReq = await reqP;
+    tReq.input('c', sql.NVarChar(50), itemCode);
+    const t = (
+      await tReq.query(`SELECT ItemCode, ItemName, FrgnName, ItmsGrpCod, InvntItem, SellItem, PrchseItem,
+                               ManSerNum, ManBtchNum, InvntryUom, CodeBars
+                          FROM OITM WITH (NOLOCK) WHERE ItemCode = @c`)
+    ).recordset[0];
+    if (!t) throw new Error(`הפריט ${itemCode} לא נמצא בחברת ${this.cfg.SAP_LOOKUP_LABEL}`);
+    // READ-ONLY: already in the counted company? Then nothing is written.
+    const pReq = await this.request();
+    pReq.input('c', sql.NVarChar(50), itemCode);
+    const existing = (await pReq.query('SELECT ItemName FROM OITM WITH (NOLOCK) WHERE ItemCode = @c')).recordset[0];
+    if (existing) return { itemCode, itemName: String(existing.ItemName), created: false };
+    const yn = (v: unknown) => (v === 'Y' ? 'tYES' : 'tNO');
+    // WRITE: item master only (no stock, no serials, no prices).
+    await this.sl('POST', '/Items', {
+      ItemCode: t.ItemCode,
+      ItemName: t.ItemName,
+      ...(t.FrgnName ? { ForeignName: t.FrgnName } : {}),
+      ItemsGroupCode: t.ItmsGrpCod,
+      InventoryItem: yn(t.InvntItem),
+      SalesItem: yn(t.SellItem),
+      PurchaseItem: yn(t.PrchseItem),
+      ManageSerialNumbers: yn(t.ManSerNum),
+      ManageBatchNumbers: yn(t.ManBtchNum),
+      ...(t.InvntryUom ? { InventoryUOM: t.InvntryUom } : {}),
+      ...(t.CodeBars ? { BarCode: t.CodeBars } : {}),
+    });
+    return { itemCode: String(t.ItemCode), itemName: String(t.ItemName), created: true };
+  }
+
   async getMovementsSince(warehouses: string[], transNum: number): Promise<StockMovement[]> {
     // READ-ONLY
     const req = await this.request();

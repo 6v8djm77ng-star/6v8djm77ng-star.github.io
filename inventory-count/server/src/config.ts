@@ -38,6 +38,8 @@ const schema = z.object({
   // Optional READ-ONLY reference company (e.g. TEST_OIG): describes items that are missing in the counted company.
   SAP_LOOKUP_DATABASE: z.string().optional(),
   SAP_LOOKUP_LABEL: z.string().default('TEST'),
+  // Writes item masters to SAP (copied from the reference company). OFF unless explicitly 'true'.
+  SAP_ALLOW_ITEM_CREATE: bool,
   SL_COMPANY_DB: z.string().optional(),
   SL_USER: z.string().optional(),
   SL_PASSWORD: z.string().optional(),

@@ -1,10 +1,25 @@
 import { useState } from 'react';
-import { Alert, Box, Button, Chip, Paper, Skeleton, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Paper,
+  Skeleton,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
 import ReportProblemOutlined from '@mui/icons-material/ReportProblemOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type ExceptionItem } from '../../api/client';
 import { EmptyState } from '../../components/ui';
 import { dateTime, num } from '../../format';
+import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 
@@ -46,6 +61,17 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
       void qc.invalidateQueries({ queryKey: ['dashboard', roundId] });
     },
   });
+  const meta = useMeta();
+  const [confirm, setConfirm] = useState(false);
+  // WRITE to SAP: item master only, copied from TEST. Manager action behind an explicit confirmation.
+  const createItem = useMutation({
+    mutationFn: () => api.post<{ itemCode: string; created: boolean }>(`/api/rounds/${roundId}/exceptions/${item.id}/create-item`, {}),
+    onSuccess: () => {
+      setConfirm(false);
+      void qc.invalidateQueries({ queryKey: ['exceptions', roundId] });
+    },
+  });
+  const canCreate = !!meta?.itemCreate && !!item.refItemCode && !item.sapItemCode;
   const pending = item.reviewStatus === 'pending';
   return (
     <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, bgcolor: pending ? tokens.surface : tokens.canvas }}>
@@ -94,6 +120,18 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
             {item.zoneName ? ` · אזור ${item.zoneName}` : ''} · {dateTime(item.createdAt)}
           </Typography>
           {item.notes && <Typography variant="body2" sx={{ mt: 0.5 }}>הערת הסופר: {item.notes}</Typography>}
+          {item.sapItemCode && (
+            <Chip
+              size="small"
+              sx={{ mt: 1, bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }}
+              label={<>קיים ב-SAP · מק״ט <span dir="ltr">{item.sapItemCode}</span></>}
+            />
+          )}
+          {canCreate && (
+            <Button variant="outlined" size="small" sx={{ mt: 1, alignSelf: 'flex-start' }} onClick={() => setConfirm(true)}>
+              יצירת הפריט ב-SAP
+            </Button>
+          )}
           {!pending && (
             <Typography sx={{ mt: 1 }}>
               <b>ממצא:</b> {item.reviewNote} <Typography component="span" variant="body2">({item.reviewedBy})</Typography>
@@ -110,6 +148,30 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
           </Stack>
         )}
       </Stack>
+      <Dialog open={confirm} onClose={() => !createItem.isPending && setConfirm(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>יצירת פריט ב-SAP{meta?.companyName ? ` – ${meta.companyName}` : ''}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5}>
+            <Typography>
+              ייווצר כרטיס פריט <b dir="ltr">{item.refItemCode}</b> – {item.description}, בהעתקה מחברת {item.refSource}.
+            </Typography>
+            <Typography variant="body2">
+              נוצר כרטיס פריט בלבד: בלי מלאי, בלי מחירים ובלי מס״ד. אם המק״ט כבר קיים ב-SAP, לא ייכתב כלום והפריט רק יקושר.
+            </Typography>
+            {createItem.error && (
+              <Alert severity="error">{createItem.error instanceof ApiError ? createItem.error.message : 'היצירה נכשלה'}</Alert>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirm(false)} disabled={createItem.isPending}>
+            ביטול
+          </Button>
+          <Button variant="contained" onClick={() => createItem.mutate()} disabled={createItem.isPending}>
+            {createItem.isPending ? 'יוצר…' : 'אישור ויצירה ב-SAP'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }

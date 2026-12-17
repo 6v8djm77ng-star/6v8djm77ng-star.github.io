@@ -186,6 +186,12 @@ const migrations: string[] = [
   ALTER TABLE exception_items ADD COLUMN ref_item_code TEXT;
   CREATE INDEX ix_exception_serial ON exception_items(round_id, serial COLLATE NOCASE) WHERE serial IS NOT NULL;
   `,
+  // v5: item master created in SAP from the reference company (manager action).
+  `
+  ALTER TABLE exception_items ADD COLUMN sap_item_code TEXT;
+  ALTER TABLE exception_items ADD COLUMN sap_item_at TEXT;
+  ALTER TABLE exception_items ADD COLUMN sap_item_by INTEGER REFERENCES users(id);
+  `,
 ];
 
 export function openDatabase(path: string): Db {

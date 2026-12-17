@@ -104,6 +104,8 @@ switch ($Step) {
         "SAP_SQL_SERVER=$($demo['SAP_SQL_SERVER'])", "SAP_SQL_DATABASE=$db",
         "SAP_SQL_USER=$($demo['SAP_SQL_USER'])", "SAP_SQL_PASSWORD=$($demo['SAP_SQL_PASSWORD'])",
         "SAP_LOOKUP_DATABASE=$lookup", 'SAP_LOOKUP_LABEL=TEST',
+        '# Creating item masters in SAP from TEST: OFF until Izik confirms twice',
+        'SAP_ALLOW_ITEM_CREATE=false',
         "SAP_SQL_ENCRYPT=$(if ($demo['SAP_SQL_ENCRYPT']) { $demo['SAP_SQL_ENCRYPT'] } else { 'false' })",
         "SL_URL=$slUrl", "SL_COMPANY_DB=$db", "SL_USER=$slUser", "SL_PASSWORD=$slPass",
         "SL_TLS_VERIFY=$(if ($demo['SL_TLS_VERIFY']) { $demo['SL_TLS_VERIFY'] } else { 'false' })",

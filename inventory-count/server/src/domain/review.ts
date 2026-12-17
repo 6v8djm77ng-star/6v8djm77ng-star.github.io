@@ -35,7 +35,32 @@ export class ReviewService {
   constructor(
     private db: Db,
     private rounds: RoundService,
+    private itemCreator?: (itemCode: string) => Promise<{ itemCode: string; itemName: string; created: boolean }>,
   ) {}
+
+  /**
+   * Manager only. Creates the exception's item master in SAP, copied from the reference company (TEST).
+   * Requires SAP_ALLOW_ITEM_CREATE. Idempotent: an existing item code is linked, not written again.
+   */
+  get canCreateItems() {
+    return !!this.itemCreator;
+  }
+
+  async createSapItem(actor: User, roundId: number, id: string) {
+    if (!this.itemCreator) throw new AppError('FORBIDDEN', 'יצירת פריטים ב-SAP כבויה במערכת הזו');
+    const e = this.db
+      .prepare('SELECT ref_item_code AS refItemCode, sap_item_code AS sapItemCode FROM exception_items WHERE id=? AND round_id=?')
+      .get(id, roundId) as { refItemCode: string | null; sapItemCode: string | null } | undefined;
+    if (!e) throw new AppError('NOT_FOUND', 'הפריט החריג לא נמצא');
+    if (e.sapItemCode) throw new AppError('CONFLICT', `הפריט כבר קיים ב-SAP (מק״ט ${e.sapItemCode})`);
+    if (!e.refItemCode) throw new AppError('VALIDATION', 'אפשר ליצור ב-SAP רק פריט שנמצא בחברת TEST');
+    const res = await this.itemCreator(e.refItemCode);
+    this.db
+      .prepare(`UPDATE exception_items SET sap_item_code=?, sap_item_by=?, sap_item_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`)
+      .run(res.itemCode, actor.id, id);
+    audit(this.db, actor.id, res.created ? 'exception.sap_item_create' : 'exception.sap_item_link', 'exception', id, res);
+    return res;
+  }
 
   items(roundId: number, opts: { filter?: ItemFilter; warehouse?: string; q?: string; sort?: ItemSort } = {}): ItemRow[] {
     this.rounds.get(roundId);
@@ -276,7 +301,7 @@ export class ReviewService {
   exceptions(roundId: number) {
     return this.db
       .prepare(
-        `SELECT e.id, e.warehouse, e.code, e.barcode, e.serial, e.ref_source AS refSource, e.ref_item_code AS refItemCode, e.description, e.qty, e.notes, e.review_status AS reviewStatus,
+        `SELECT e.id, e.warehouse, e.code, e.barcode, e.serial, e.ref_source AS refSource, e.ref_item_code AS refItemCode, e.sap_item_code AS sapItemCode, e.sap_item_at AS sapItemAt, e.description, e.qty, e.notes, e.review_status AS reviewStatus,
                 e.review_note AS reviewNote, e.created_at AS createdAt, u.display_name AS userName, z.name AS zoneName,
                 ru.display_name AS reviewedBy, e.reviewed_at AS reviewedAt,
                 EXISTS (SELECT 1 FROM exception_photos p WHERE p.exception_id=e.id) AS hasPhoto

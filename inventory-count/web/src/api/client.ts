@@ -85,6 +85,8 @@ export interface Meta {
   warehouses: { code: string; name: string }[];
   sapMode: 'mock' | 'live';
   companyName: string | null;
+  /** Manager may create a TEST item in SAP (SAP_ALLOW_ITEM_CREATE). */
+  itemCreate: boolean;
   reports: Record<string, string>;
 }
 export type Comparison = 'higher' | 'lower' | 'match';
@@ -207,6 +209,8 @@ export interface ExceptionItem {
   serial: string | null;
   refSource: string | null;
   refItemCode: string | null;
+  sapItemCode: string | null;
+  sapItemAt: string | null;
   description: string;
   qty: number;
   notes: string | null;

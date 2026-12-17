@@ -102,6 +102,17 @@ export class MockSapGateway implements SapGateway {
     return byCode ? { ...byCode, serial: null } : null;
   }
 
+  readonly createdItems: string[] = [];
+  async createItemFromReference(itemCode: string) {
+    const ref = this.referenceItems.find((r) => r.itemCode === itemCode);
+    if (!ref) throw new Error(`הפריט ${itemCode} לא נמצא בחברת TEST`);
+    if (this.rows.some((r) => r.itemCode === itemCode) || this.createdItems.includes(itemCode)) {
+      return { itemCode, itemName: ref.itemName, created: false };
+    }
+    this.createdItems.push(itemCode);
+    return { itemCode, itemName: ref.itemName, created: true };
+  }
+
   async createInventoryCounting(input: InventoryCountingInput) {
     const docEntry = ++this.docEntry;
     this.createdDocuments.push({ ...input, docEntry });

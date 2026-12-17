@@ -50,6 +50,11 @@ export interface SapGateway {
   getMovementsSince(warehouses: string[], transNum: number): Promise<StockMovement[]>;
   /** READ-ONLY lookup in the reference company. Optional: null when not configured or not found. */
   lookupReference?(code: string): Promise<ReferenceItem | null>;
+  /**
+   * WRITE (Service Layer, POST /Items): creates the item master in the counted company by copying it from the
+   * reference company. Never changes stock. If the item code already exists, nothing is written.
+   */
+  createItemFromReference?(itemCode: string): Promise<{ itemCode: string; itemName: string; created: boolean }>;
   createInventoryCounting(input: InventoryCountingInput): Promise<{ docEntry: number; docNum: number }>;
   close(): Promise<void>;
 }

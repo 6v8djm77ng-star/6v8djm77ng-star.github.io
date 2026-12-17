@@ -29,11 +29,15 @@ export interface Services {
   reports: ReportService;
 }
 
-export function createServices(db: Db, sap: SapGateway, cfg: Pick<Config, 'warehouses'>): Services {
+export function createServices(
+  db: Db,
+  sap: SapGateway,
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean },
+): Services {
   const users = new UserService(db);
   const rounds = new RoundService(db, sap, cfg.warehouses);
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
-  const review = new ReviewService(db, rounds);
+  const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
   return { users, rounds, counting, review, reports };
 }
@@ -94,7 +98,7 @@ export async function buildApp(opts: {
 
   // ---------- health / meta ----------
   app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, companyName: opts.companyName ?? null, time: new Date().toISOString() }));
-  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, reports: REPORTS }));
+  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, reports: REPORTS }));
 
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {
@@ -274,6 +278,9 @@ export async function buildApp(opts: {
     reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
     return reply.send(photo.data);
   });
+  app.post('/api/rounds/:id/exceptions/:exId/create-item', manager, async (req) =>
+    s.review.createSapItem(u(req), roundId(req), (req.params as { exId: string }).exId),
+  );
   app.post('/api/rounds/:id/exceptions/:exId/resolve', manager, async (req) => {
     const body = z.object({ note: z.string().min(1).max(500) }).parse(req.body);
     return s.review.resolveException(u(req), roundId(req), (req.params as { exId: string }).exId, body.note);
