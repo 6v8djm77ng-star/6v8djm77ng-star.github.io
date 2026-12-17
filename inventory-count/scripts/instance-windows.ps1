@@ -14,7 +14,7 @@
 param(
   [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko')][string]$Slug,
   [Parameter(Mandatory = $true)][ValidateSet('install', 'list', 'check', 'start', 'stop', 'publish', 'status')][string]$Step,
-  [string]$Db = '',
+  [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
   [string]$Find = ''
@@ -86,7 +86,7 @@ switch ($Step) {
       foreach ($k in 'SAP_SQL_SERVER', 'SAP_SQL_USER', 'SAP_SQL_PASSWORD') {
         if (-not $demo[$k]) { Write-Host "$k is missing in $demoEnv - add it to $envFile by hand" -ForegroundColor Yellow }
       }
-      $db = if ($Db) { $Db } else { $d.Db }
+      $db = if ($CompanyDb) { $CompanyDb } else { $d.Db }
       $lookup = if ($LookupDb) { $LookupDb } else { $d.Lookup }
       $wh = if ($Warehouses) { $Warehouses } elseif ($Slug -eq 'oig' -and $demo['WAREHOUSES']) { $demo['WAREHOUSES'] } else { '' }
       $slUrl = if ($demo['SL_URL']) { $demo['SL_URL'] } else { 'https://192.168.0.220:50000/b1s/v1' }
