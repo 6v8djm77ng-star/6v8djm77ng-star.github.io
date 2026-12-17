@@ -3,6 +3,7 @@
 #
 #   -Step install   download the app, create .env (asks for the SAP Service Layer user + admin PIN), run the check
 #   -Step edit      open .env in Notepad (Hebrew SAP user names are safe there), then run the check
+#   -Step leak      read-only report: units in TEST that never existed in this company (CSV, opens in Excel)
 #   -Step list      list SAP companies on the SQL server (read-only)
 #   -Step check     read-only check of this instance's SAP settings (SQL + Service Layer login/logout)
 #                   add -Find T12345 to look a serial up in the TEST company
@@ -14,7 +15,7 @@
 # ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less scripts as ANSI. Hebrew is built from char codes.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('oig', 'uniko')][string]$Slug,
-  [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'check', 'start', 'stop', 'publish', 'status')][string]$Step,
+  [Parameter(Mandatory = $true)][ValidateSet('install', 'edit', 'list', 'check', 'leak', 'start', 'stop', 'publish', 'status')][string]$Step,
   [string]$CompanyDb = '',
   [string]$Warehouses = '',
   [string]$LookupDb = '',
@@ -133,6 +134,14 @@ switch ($Step) {
     Start-Process notepad.exe -ArgumentList "`"$envFile`"" -Wait
     Write-Host '== read-only SAP check' -ForegroundColor Cyan
     [void](Check @())
+  }
+  'leak' {
+    Push-Location $server
+    try {
+      & (NodeExe) dist\tools\test-leak-report.js | Out-Host
+      $r = Get-ChildItem logs\test-leak-*.csv -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      if ($r) { Start-Process $r.FullName }
+    } finally { Pop-Location }
   }
   'list' { [void](Check @('--list-companies')) }
   'check' {
