@@ -47,6 +47,17 @@ const schema = z.object({
     .transform((v) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
   // WRITE that changes stock: Inventory Posting from the counting document. OFF unless explicitly 'true'.
   SAP_ALLOW_POSTING: bool,
+  // E-mail notifications (Microsoft 365 direct send: the domain's MX host, port 25, internal recipients). Empty = off.
+  SMTP_HOST: z.string().trim().optional(),
+  SMTP_PORT: z.coerce.number().int().default(25),
+  MAIL_FROM: z.string().trim().optional(),
+  // Who is told by mail that a round was closed and waits for the SAP transfer (comma separated addresses).
+  NOTIFY_ROUND_CLOSED_TO: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean)),
+  // This instance's address as users open it, for links in e-mails (e.g. http://LT-Izik-office:8081).
+  APP_URL: z.string().trim().optional(),
   SL_COMPANY_DB: z.string().optional(),
   SL_USER: z.string().optional(),
   SL_PASSWORD: z.string().optional(),

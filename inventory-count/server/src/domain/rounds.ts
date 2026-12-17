@@ -1,3 +1,4 @@
+import type { Notifier } from '../notify/mailer.js';
 import type { Db } from '../db/database.js';
 import { audit } from '../db/database.js';
 import type { SapGateway } from '../sap/types.js';
@@ -86,7 +87,7 @@ export class RoundService {
     private db: Db,
     private sap: SapGateway,
     private allowedWarehouses: { code: string; name: string }[],
-    private opts: { allowPosting?: boolean } = {},
+    private opts: { allowPosting?: boolean; notifier?: Notifier } = {},
   ) {}
 
   get postingEnabled() {
@@ -442,6 +443,7 @@ export class RoundService {
       blockers,
       freeze,
       lines: preview.lines,
+      diffs: preview.diffs,
       uncountedWithStock: preview.uncountedWithStock,
       unapprovedDiffs,
       openRecounts,
@@ -463,7 +465,23 @@ export class RoundService {
         check.freeze,
       );
     }
-    return { round: await this.setStatus(actor, roundId, 'closed', opts) };
+    const round = await this.setStatus(actor, roundId, 'closed', opts);
+    // Tell the authorised SAP user. Fire and forget: a mail problem never blocks or undoes the close.
+    void this.opts.notifier
+      ?.roundClosed({
+        roundId,
+        roundName: round.name,
+        warehouses: round.warehouses,
+        closedBy: actor.displayName || actor.username,
+        closedAt: new Date(),
+        countedLines: check.lines,
+        diffs: check.diffs,
+        uncountedWithStock: check.uncountedWithStock,
+        movements: check.freeze.movements.length,
+        note: opts.note?.trim() || undefined,
+      })
+      .catch(() => {});
+    return { round };
   }
 
   private assertPoster(actor: User) {

@@ -8,14 +8,30 @@ import { buildApp, createServices } from './http/app.js';
 import { createSapGateway } from './sap/index.js';
 import { startHttps } from './https.js';
 import { confirmRestart, watchRestart } from './restart.js';
+import { noopNotifier, smtpNotifier } from './notify/mailer.js';
 
 loadDotEnv();
 const cfg = loadConfig();
 const here = dirname(fileURLToPath(import.meta.url));
 const db = openDatabase(resolve(cfg.DB_PATH));
 const sap = createSapGateway(cfg);
+const notifier =
+  cfg.SMTP_HOST && cfg.MAIL_FROM
+    ? smtpNotifier(
+        {
+          host: cfg.SMTP_HOST,
+          port: cfg.SMTP_PORT,
+          from: cfg.MAIL_FROM,
+          roundClosedTo: cfg.NOTIFY_ROUND_CLOSED_TO,
+          appUrl: cfg.APP_URL,
+          companyName: cfg.COMPANY_NAME,
+        },
+        (m) => console.log(m),
+      )
+    : noopNotifier;
 const services = createServices(db, sap, {
   ...cfg,
+  notifier,
   allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE,
   sapPosters: cfg.SAP_POSTERS,
   allowPosting: cfg.SAP_ALLOW_POSTING,

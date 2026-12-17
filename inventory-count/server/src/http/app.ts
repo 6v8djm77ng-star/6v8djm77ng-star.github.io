@@ -1,3 +1,4 @@
+import type { Notifier } from '../notify/mailer.js';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
@@ -32,10 +33,10 @@ export interface Services {
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier },
 ): Services {
   const users = new UserService(db, cfg.sapPosters);
-  const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting });
+  const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
