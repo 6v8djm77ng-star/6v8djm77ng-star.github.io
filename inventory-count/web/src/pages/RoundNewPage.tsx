@@ -25,7 +25,8 @@ export function RoundNewPage() {
   const qc = useQueryClient();
   const today = new Intl.DateTimeFormat('he-IL', { dateStyle: 'short' }).format(new Date());
   const [name, setName] = useState(`ספירת מלאי ${today}`);
-  const [warehouses, setWarehouses] = useState<string[]>(meta?.warehouses.map((w) => w.code) ?? []);
+  // Nothing preselected: the manager picks the warehouses for this round explicitly.
+  const [warehouses, setWarehouses] = useState<string[]>([]);
   const [zones, setZones] = useState<Record<string, string[]>>({});
   const [draft, setDraft] = useState<Record<string, string>>({});
 
@@ -67,8 +68,9 @@ export function RoundNewPage() {
           <TextField label="שם הסבב" value={name} onChange={(e) => setName(e.target.value)} required inputProps={{ maxLength: 100 }} />
 
           <Box>
-            <Typography variant="h4" sx={{ mb: 1 }}>
-              מחסנים
+            <Typography variant="h4">מחסנים</Typography>
+            <Typography variant="body2" sx={{ mb: 1 }} color={warehouses.length ? 'text.secondary' : 'warning.main'}>
+              {warehouses.length ? `נבחרו ${warehouses.length} מחסנים` : 'סמנו את המחסנים שייספרו בסבב הזה'}
             </Typography>
             <FormGroup row>
               {meta?.warehouses.map((w) => (
