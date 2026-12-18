@@ -12,26 +12,39 @@ import type { SerialNo } from './types.js';
  */
 export class LiveSapGateway implements SapGateway {
   readonly mode = 'live' as const;
-  private pool: Promise<sql.ConnectionPool>;
+  private pool: Promise<sql.ConnectionPool> | null = null;
   private lookupPool: Promise<sql.ConnectionPool> | null = null;
   private slSession: { cookie: string; expires: number } | null = null;
   private agent: https.Agent;
 
   constructor(private cfg: Config) {
-    this.pool = new sql.ConnectionPool({
-      server: cfg.SAP_SQL_SERVER!,
-      database: cfg.SAP_SQL_DATABASE!,
-      user: cfg.SAP_SQL_USER!,
-      password: cfg.SAP_SQL_PASSWORD!,
-      options: { encrypt: cfg.SAP_SQL_ENCRYPT, trustServerCertificate: true, readOnlyIntent: true },
+    this.agent = new https.Agent({ rejectUnauthorized: cfg.SL_TLS_VERIFY, keepAlive: true });
+    // Warm up, but never let a failed first connect crash the process (unhandled rejection).
+    // 18.12: SQL was unreachable for ~15s right after a restart and the server died on start.
+    void this.getPool().catch(() => {});
+  }
+
+  /** Opened on first use; a failed connect is dropped so the next request tries again. */
+  private getPool() {
+    this.pool ??= new sql.ConnectionPool({
+      server: this.cfg.SAP_SQL_SERVER!,
+      database: this.cfg.SAP_SQL_DATABASE!,
+      user: this.cfg.SAP_SQL_USER!,
+      password: this.cfg.SAP_SQL_PASSWORD!,
+      options: { encrypt: this.cfg.SAP_SQL_ENCRYPT, trustServerCertificate: true, readOnlyIntent: true },
       pool: { max: 4 },
       requestTimeout: 60000,
-    }).connect();
-    this.agent = new https.Agent({ rejectUnauthorized: cfg.SL_TLS_VERIFY, keepAlive: true });
+    })
+      .connect()
+      .catch((e) => {
+        this.pool = null;
+        throw e;
+      });
+    return this.pool;
   }
 
   private async request() {
-    return (await this.pool).request();
+    return (await this.getPool()).request();
   }
 
   private bindWarehouses(req: sql.Request, warehouses: string[]) {
@@ -338,6 +351,6 @@ export class LiveSapGateway implements SapGateway {
 
   async close() {
     if (this.lookupPool) await (await this.lookupPool.catch(() => null))?.close();
-    await (await this.pool).close();
+    if (this.pool) await (await this.pool.catch(() => null))?.close();
   }
 }
