@@ -66,10 +66,35 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
   const [printSn, setPrintSn] = useState<string | null>(null);
   const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const canPrint = (sn: string | null | undefined) => !!meta?.labelPrint && !!sn && /^[TMB]\d{1,9}$/i.test(sn.trim());
+  const printers = useQuery({
+    queryKey: ['labelPrinters'],
+    queryFn: () => api.get<{ printers: { key: string; label: string }[] }>('/api/labels/printers').then((r) => r.printers),
+    enabled: !!printSn,
+    staleTime: 60_000,
+  });
+  const [printerKey, setPrinterKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem('ic.labelPrinter') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const printerList = printers.data ?? [];
+  const chosen = printerList.find((p) => p.key === printerKey) ?? printerList[0];
   const printLabel = useMutation({
-    mutationFn: (sn: string) => api.post<{ printed: boolean }>(`/api/labels/${encodeURIComponent(sn)}/print`),
-    onSuccess: (r, sn) =>
-      setPrintMsg({ ok: true, text: r.printed ? `המדבקה ${sn} נשלחה למדפסת המעבדה.` : `המדבקה ${sn} נוצרה, אבל ההדפסה כבויה במנוע המעבדה.` }),
+    mutationFn: (sn: string) =>
+      api.post<{ printed: boolean }>(`/api/labels/${encodeURIComponent(sn)}/print`, chosen ? { printer: chosen.key } : {}),
+    onSuccess: (r, sn) => {
+      try {
+        if (chosen) localStorage.setItem('ic.labelPrinter', chosen.key);
+      } catch {
+        /* private mode: the choice is just not remembered */
+      }
+      setPrintMsg({
+        ok: true,
+        text: r.printed ? `המדבקה ${sn} נשלחה למדפסת ${chosen?.label ?? 'המעבדה'}.` : `המדבקה ${sn} נוצרה, אבל ההדפסה כבויה במנוע המעבדה.`,
+      });
+    },
     onError: (e, sn) => setPrintMsg({ ok: false, text: e instanceof ApiError ? e.message : `ההדפסה של ${sn} נכשלה.` }),
     onSettled: () => setPrintSn(null),
   });
@@ -167,7 +192,7 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
                 </Stack>
                 {meta?.labelPrint && (
                   <Typography variant="body2" sx={{ mt: 1, fontSize: '0.8rem' }}>
-                    לחיצה על סמל המדפסת מדפיסה מדבקת מעבדה למס״ד. המדבקה יוצאת במדפסת המעבדה.
+                    לחיצה על סמל המדפסת מדפיסה מדבקת מעבדה למס״ד. בוחרים מדפסת בחלון ההדפסה.
                   </Typography>
                 )}
                 {printMsg && (
@@ -307,13 +332,28 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
       <Dialog open={!!printSn} onClose={() => !printLabel.isPending && setPrintSn(null)} dir="rtl">
         <DialogTitle>הדפסת מדבקת מעבדה</DialogTitle>
         <DialogContent>
-          <Typography>
-            להדפיס מדבקה ל-<bdi>{printSn}</bdi>? המדבקה זהה למדבקה של הטכנאי, ונבנית מהנתונים ב-SAP. היא תצא במדפסת המעבדה.
-          </Typography>
+          <Stack spacing={2}>
+            <Typography>
+              להדפיס מדבקה ל-<bdi>{printSn}</bdi>? המדבקה זהה למדבקה של הטכנאי, ונבנית מהנתונים ב-SAP.
+            </Typography>
+            {printers.isLoading ? (
+              <Skeleton height={40} />
+            ) : printerList.length > 1 ? (
+              <TextField select label="מדפסת" value={chosen?.key ?? ''} onChange={(e) => setPrinterKey(e.target.value)} fullWidth>
+                {printerList.map((p) => (
+                  <MenuItem key={p.key} value={p.key}>
+                    {p.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : (
+              <Typography variant="body2">המדבקה תצא במדפסת {chosen?.label ?? 'המעבדה'}.</Typography>
+            )}
+          </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPrintSn(null)} disabled={printLabel.isPending}>ביטול</Button>
-          <Button variant="contained" startIcon={<PrintRounded />} onClick={() => printSn && printLabel.mutate(printSn)} disabled={printLabel.isPending}>
+          <Button variant="contained" startIcon={<PrintRounded />} onClick={() => printSn && printLabel.mutate(printSn)} disabled={printLabel.isPending || printers.isLoading}>
             {printLabel.isPending ? 'שולח…' : 'הדפסה'}
           </Button>
         </DialogActions>

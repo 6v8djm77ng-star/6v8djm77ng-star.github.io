@@ -117,9 +117,11 @@ export async function buildApp(opts: {
   app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
 
   // ---------- labels (lab engine, print only) ----------
+  app.get('/api/labels/printers', manager, async () => ({ printers: await s.labels.printers() }));
   app.post('/api/labels/:sn/print', manager, async (req) => {
     const sn = z.string().min(1).max(20).parse((req.params as { sn: string }).sn);
-    return s.labels.print(u(req), sn);
+    const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
+    return s.labels.print(u(req), sn, body.printer);
   });
 
   // ---------- auth ----------

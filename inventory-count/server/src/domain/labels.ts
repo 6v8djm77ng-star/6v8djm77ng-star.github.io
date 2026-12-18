@@ -1,7 +1,7 @@
 import type { Db } from '../db/database.js';
 import { audit } from '../db/database.js';
 import { AppError } from './errors.js';
-import type { LabelPrinter } from '../labels/printer.js';
+import type { LabelPrinter, LabelPrinterChoice } from '../labels/printer.js';
 import type { User } from './users.js';
 
 /** T/M/B followed by digits: the lab's own numbering, the only thing its label engine prints. */
@@ -23,7 +23,18 @@ export class LabelService {
     return !!sn && SN.test(sn.trim().toUpperCase());
   }
 
-  async print(actor: User, rawSn: string) {
+  private printerCache: { at: number; list: LabelPrinterChoice[] } | null = null;
+
+  /** The printers the lab engine allows (cached for a minute). */
+  async printers(): Promise<LabelPrinterChoice[]> {
+    if (!this.printer) return [];
+    if (this.printerCache && Date.now() - this.printerCache.at < 60000) return this.printerCache.list;
+    const list = await this.printer.printers();
+    this.printerCache = { at: Date.now(), list };
+    return list;
+  }
+
+  async print(actor: User, rawSn: string, printerKey?: string) {
     if (!this.printer) throw new AppError('FORBIDDEN', 'הדפסת מדבקות לא מוגדרת במערכת הזו');
     const sn = rawSn.trim().toUpperCase();
     if (!SN.test(sn)) throw new AppError('VALIDATION', 'אפשר להדפיס מדבקה רק למספר T / M / B');
@@ -33,11 +44,15 @@ export class LabelService {
     this.recent.set(sn, now);
     for (const [k, t] of this.recent) if (now - t > DEDUPE_MS) this.recent.delete(k);
 
-    const r = await this.printer.print(sn);
-    audit(this.db, actor.id, r.ok ? 'label.print' : 'label.print_failed', 'serial', sn, r);
+    if (printerKey !== undefined && !(await this.printers()).some((p) => p.key === printerKey)) {
+      this.recent.delete(sn);
+      throw new AppError('VALIDATION', 'המדפסת שנבחרה לא ברשימה. רעננו את הדף ונסו שוב.');
+    }
+    const r = await this.printer.print(sn, printerKey);
+    audit(this.db, actor.id, r.ok ? 'label.print' : 'label.print_failed', 'serial', sn, { ...r, printer: printerKey ?? 'default' });
     if (!r.ok) {
       this.recent.delete(sn);
-      const code = r.reason === 'not_found' ? 'NOT_FOUND' : r.reason === 'rate_limited' ? 'RATE_LIMITED' : 'SAP_ERROR';
+      const code = r.reason === 'not_found' ? 'NOT_FOUND' : r.reason === 'rate_limited' ? 'RATE_LIMITED' : r.reason === 'bad_printer' ? 'VALIDATION' : 'SAP_ERROR';
       throw new AppError(code, r.message);
     }
     return { printed: r.printed };

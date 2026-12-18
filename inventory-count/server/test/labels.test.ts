@@ -12,8 +12,8 @@ async function appWith(labelPrinter?: LabelPrinter) {
   const app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
   const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } });
   const cookie = `ic_session=${login.cookies.find((c) => c.name === 'ic_session')!.value}`;
-  const call = async (method: 'GET' | 'POST', url: string) => {
-    const r = await app.inject({ method, url, headers: { cookie } });
+  const call = async (method: 'GET' | 'POST', url: string, payload?: object) => {
+    const r = await app.inject({ method, url, payload, headers: { cookie } });
     return { status: r.statusCode, body: r.json() };
   };
   return { db, app, call };
@@ -95,5 +95,49 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     eng.close();
     expect(r.statusCode).toBe(403);
     expect(eng.seen).toHaveLength(0);
+  });
+
+  describe('choose the printer (Izik 18/12: print in the warehouse)', () => {
+    const engine = () =>
+      fakeEngine((q, s) => {
+        s.setHeader('content-type', 'application/json');
+        if (q.url === '/api/reprint-printers') return s.end(JSON.stringify({ printers: [{ key: 'lab', label: 'מעבדה' }, { key: 'warehouse', label: 'מחסן' }] }));
+        s.end('{"printed":true}');
+      });
+
+    it('lists the printers the engine allows', async () => {
+      const eng = engine();
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      const r = await call('GET', '/api/labels/printers');
+      eng.close();
+      expect(r.body.printers).toEqual([{ key: 'lab', label: 'מעבדה' }, { key: 'warehouse', label: 'מחסן' }]);
+    });
+
+    it('sends the chosen printer key to the engine and audits it', async () => {
+      const eng = engine();
+      const { call, db } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      expect((await call('POST', '/api/labels/T4489/print', { printer: 'warehouse' })).status).toBe(200);
+      eng.close();
+      expect(eng.seen.map((x) => x.url)).toEqual(['/api/reprint-printers', '/api/reprint/T4489?printer=warehouse']);
+      const d = JSON.parse((db.prepare("SELECT details FROM audit_log WHERE action='label.print'").get() as { details: string }).details);
+      expect(d.printer).toBe('warehouse');
+    });
+
+    it('a printer that is not on the list never reaches the engine', async () => {
+      const eng = engine();
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      expect((await call('POST', '/api/labels/T4489/print', { printer: 'office' })).status).toBe(400);
+      expect((await call('POST', '/api/labels/T4489/print', { printer: 'Chita Labels' })).status).toBe(400);
+      eng.close();
+      expect(eng.seen.filter((x) => x.url?.startsWith('/api/reprint/'))).toHaveLength(0);
+    });
+
+    it('an engine without the printers route offers only the lab printer', async () => {
+      const eng = fakeEngine((_q, s) => { s.statusCode = 404; s.end('{}'); });
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      const r = await call('GET', '/api/labels/printers');
+      eng.close();
+      expect(r.body.printers).toEqual([{ key: 'lab', label: 'מעבדה' }]);
+    });
   });
 });
