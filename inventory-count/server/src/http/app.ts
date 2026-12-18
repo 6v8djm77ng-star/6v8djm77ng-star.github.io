@@ -123,6 +123,15 @@ export async function buildApp(opts: {
     const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
     return s.labels.print(u(req), sn, body.printer);
   });
+  app.post('/api/labels/:sn/print-async', manager, async (req, reply) => {
+    const sn = z.string().min(1).max(20).parse((req.params as { sn: string }).sn);
+    const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
+    return reply.status(202).send(await s.labels.start(u(req), sn, body.printer));
+  });
+  app.get('/api/labels/jobs/:id', manager, async (req) => {
+    const id = z.string().uuid().parse((req.params as { id: string }).id);
+    return s.labels.job(u(req), id);
+  });
 
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {

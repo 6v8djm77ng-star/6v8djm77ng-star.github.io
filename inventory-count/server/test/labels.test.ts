@@ -161,4 +161,55 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
       expect(r.body.printers).toEqual([{ key: 'lab', label: 'מעבדה' }]);
     });
   });
+  describe('a slow printer never holds the phone (Izik 18/12: 502 on prints that took 19-27 s)', () => {
+    it('answers at once, then the job reports done with the printer name', async () => {
+      let release: () => void = () => {};
+      const eng = fakeEngine((q, s) => {
+        s.setHeader('content-type', 'application/json');
+        if (q.url === '/api/reprint-printers') return s.end(JSON.stringify({ printers: [{ key: 'lab', label: 'מעבדה' }, { key: 'warehouse', label: 'מחסן' }] }));
+        release = () => s.end('{"printed":true}');
+      });
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
+      const t0 = Date.now();
+      const r = await call('POST', '/api/labels/T4169/print-async');
+      expect(r.status).toBe(202);
+      expect(Date.now() - t0).toBeLessThan(2000);
+      const id = r.body.jobId as string;
+      for (let i = 0; i < 50 && eng.seen.length === 0; i++) await new Promise((x) => setTimeout(x, 20));
+      expect((await call('GET', `/api/labels/jobs/${id}`)).body.state).toBe('pending');
+      release();
+      let st: Record<string, unknown> = {};
+      for (let i = 0; i < 50; i++) { st = (await call('GET', `/api/labels/jobs/${id}`)).body; if (st.state !== 'pending') break; await new Promise((x) => setTimeout(x, 20)); }
+      eng.close();
+      expect(st).toMatchObject({ serial: 'T4169', state: 'done', printed: true, printer: 'מחסן' });
+    });
+
+    it('an engine failure ends the job as failed with the message', async () => {
+      const eng = fakeEngine((_q, s) => { s.statusCode = 404; s.end('{}'); });
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      const id = (await call('POST', '/api/labels/T4169/print-async')).body.jobId as string;
+      let st: Record<string, unknown> = {};
+      for (let i = 0; i < 50; i++) { st = (await call('GET', `/api/labels/jobs/${id}`)).body; if (st.state !== 'pending') break; await new Promise((x) => setTimeout(x, 20)); }
+      eng.close();
+      expect(st.state).toBe('failed');
+      expect(String(st.message)).toMatch(/לא נמצא/);
+    });
+
+    it('checks that can answer at once still answer at once (bad serial, double tap)', async () => {
+      const eng = fakeEngine((_q, s) => { s.setHeader('content-type', 'application/json'); s.end('{"printed":true}'); });
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      expect((await call('POST', '/api/labels/12345/print-async')).status).toBe(400);
+      expect((await call('POST', '/api/labels/T1/print-async')).status).toBe(202);
+      expect((await call('POST', '/api/labels/T1/print-async')).status).toBe(429);
+      eng.close();
+    });
+
+    it('an unknown job (server restarted) is a clear 404', async () => {
+      const eng = fakeEngine((_q, s) => s.end('{}'));
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+      const r = await call('GET', '/api/labels/jobs/00000000-0000-4000-8000-000000000000');
+      eng.close();
+      expect(r.status).toBe(404);
+    });
+  });
 });

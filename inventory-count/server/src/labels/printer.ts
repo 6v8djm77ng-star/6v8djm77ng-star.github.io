@@ -24,7 +24,8 @@ export const DEFAULT_PRINTERS: LabelPrinterChoice[] = [{ key: 'lab', label: '×ž×
  * Calls the lab engine (lab-refurb) with a PRINT-ONLY token: POST /api/reprint/:sn[?printer=key] and
  * GET /api/reprint-printers. The token only allows reprinting; it is NOT the engine's write secret.
  */
-export function httpLabelPrinter(baseUrl: string, token: string, timeoutMs = 20000): LabelPrinter {
+// 60 s: the engine answers when the printer is done, or after its own 45 s wait with "still in the queue".
+export function httpLabelPrinter(baseUrl: string, token: string, timeoutMs = 60000): LabelPrinter {
   const base = new URL(baseUrl);
   const lib = base.protocol === 'https:' ? https : http;
   const call = (method: 'GET' | 'POST', path: string) =>

@@ -7,6 +7,8 @@ import { useMeta } from '../hooks';
 
 const SERIAL_RE = /^[TMB]\d{1,9}$/i;
 
+type Job = { state: 'pending' | 'done' | 'failed'; printed?: boolean; printer?: string; message?: string };
+
 /**
  * Lab-label printing, shared by the counting screen and the review drawer.
  * One tap prints at once: the printer is set once on the server (LABEL_DEFAULT_PRINTER), never chosen per label.
@@ -25,14 +27,32 @@ export function useLabelPrint(isManager: boolean): {
   const enabled = !!meta?.labelPrint && isManager;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const m = useMutation({
-    mutationFn: (sn: string) => api.post<{ printed: boolean; printer?: string }>(`/api/labels/${encodeURIComponent(sn)}/print`, {}),
+    // The engine takes 20-30 s per label. Holding the phone's request that long made the proxy cut it (502)
+    // although the label printed. So the server answers at once with a job id and we ask every 1.5 s.
+    mutationFn: async (sn: string) => {
+      const { jobId } = await api.post<{ jobId: string }>(`/api/labels/${encodeURIComponent(sn)}/print-async`, {});
+      const until = Date.now() + 90_000;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 1500));
+        let j: Job;
+        try {
+          j = await api.get<Job>(`/api/labels/jobs/${jobId}`);
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) throw e;
+          continue; // a dropped poll (weak signal) is not a failed print
+        }
+        if (j.state === 'done') return { printed: !!j.printed, printer: j.printer };
+        if (j.state === 'failed') throw new Error(j.message || `ההדפסה של ${sn} נכשלה.`);
+      }
+      throw new Error(`אין עדיין תשובה מהמדפסת על ${sn}. בדקו במדפסת לפני שמדפיסים שוב.`);
+    },
     onMutate: () => setMsg(null),
     onSuccess: (r, sn) =>
       setMsg({
         ok: true,
         text: !r.printed ? `המדבקה ${sn} נוצרה, אבל ההדפסה כבויה במנוע המעבדה.` : r.printer ? `המדבקה ${sn} נשלחה למדפסת ${r.printer}.` : `המדבקה ${sn} נשלחה להדפסה.`,
       }),
-    onError: (e, sn) => setMsg({ ok: false, text: e instanceof ApiError ? e.message : `ההדפסה של ${sn} נכשלה.` }),
+    onError: (e, sn) => setMsg({ ok: false, text: e instanceof Error && e.message ? e.message : `ההדפסה של ${sn} נכשלה.` }),
   });
 
   const printable = (...c: (string | null | undefined)[]) => {
