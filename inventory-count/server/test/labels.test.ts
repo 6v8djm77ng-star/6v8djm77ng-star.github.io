@@ -1,0 +1,99 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { describe, expect, it } from 'vitest';
+import { openDatabase } from '../src/db/database.js';
+import { buildApp, createServices } from '../src/http/app.js';
+import { MockSapGateway } from '../src/sap/mock.js';
+import { httpLabelPrinter, type LabelPrinter } from '../src/labels/printer.js';
+
+async function appWith(labelPrinter?: LabelPrinter) {
+  const db = openDatabase(':memory:');
+  const services = createServices(db, new MockSapGateway(), { warehouses: [{ code: '151', name: 'מחסן' }], labelPrinter });
+  await services.users.ensureBootstrapAdmin('admin', '9999');
+  const app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } });
+  const cookie = `ic_session=${login.cookies.find((c) => c.name === 'ic_session')!.value}`;
+  const call = async (method: 'GET' | 'POST', url: string) => {
+    const r = await app.inject({ method, url, headers: { cookie } });
+    return { status: r.statusCode, body: r.json() };
+  };
+  return { db, app, call };
+}
+
+function fakeEngine(handler: (req: IncomingMessage, res: ServerResponse) => void) {
+  const seen: { url?: string; token?: string | string[] }[] = [];
+  const srv = createServer((req, res) => {
+    seen.push({ url: req.url, token: req.headers['x-reprint-token'] });
+    handler(req, res);
+  }).listen(0);
+  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  return { url, seen, close: () => srv.close() };
+}
+
+describe('print the lab label for a T/M serial (Izik 18/12)', () => {
+  it('no printer configured: meta says off and printing is refused', async () => {
+    const { call } = await appWith();
+    expect((await call('GET', '/api/meta')).body.labelPrint).toBe(false);
+    expect((await call('POST', '/api/labels/T4489/print')).status).toBe(403);
+  });
+
+  it('sends the T number with the print-only token and audits it', async () => {
+    const eng = fakeEngine((_q, s) => { s.setHeader('content-type', 'application/json'); s.end('{"printed":true}'); });
+    const { call, db } = await appWith(httpLabelPrinter(eng.url, 'print-only-token'));
+    expect((await call('GET', '/api/meta')).body.labelPrint).toBe(true);
+    const r = await call('POST', '/api/labels/t4489/print');
+    eng.close();
+    expect(r).toEqual({ status: 200, body: { printed: true } });
+    expect(eng.seen).toEqual([{ url: '/api/reprint/T4489', token: 'print-only-token' }]);
+    const a = db.prepare("SELECT action, entity_id FROM audit_log WHERE action LIKE 'label.%'").all();
+    expect(a).toEqual([{ action: 'label.print', entity_id: 'T4489' }]);
+  });
+
+  it('only T / M / B numbers can be printed', async () => {
+    const eng = fakeEngine((_q, s) => s.end('{}'));
+    const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+    expect((await call('POST', '/api/labels/E2ERVTMX37BNLI/print')).status).toBe(400);
+    expect((await call('POST', '/api/labels/T12a/print')).status).toBe(400);
+    eng.close();
+    expect(eng.seen).toHaveLength(0);
+  });
+
+  it('a serial the engine does not find in SAP is reported and nothing prints', async () => {
+    const eng = fakeEngine((_q, s) => { s.statusCode = 404; s.end('{"error":"סריאל לא נמצא"}'); });
+    const { call, db } = await appWith(httpLabelPrinter(eng.url, 'x'));
+    const r = await call('POST', '/api/labels/T99999/print');
+    eng.close();
+    expect(r.status).toBe(404);
+    expect(r.body.error.message).toMatch(/לא נמצא ב-SAP/);
+    expect(db.prepare("SELECT action FROM audit_log WHERE action LIKE 'label.%'").all()).toEqual([{ action: 'label.print_failed' }]);
+  });
+
+  it('a double tap prints once', async () => {
+    const eng = fakeEngine((_q, s) => s.end('{"printed":true}'));
+    const { call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+    expect((await call('POST', '/api/labels/M4513/print')).status).toBe(200);
+    expect((await call('POST', '/api/labels/M4513/print')).status).toBe(429);
+    eng.close();
+    expect(eng.seen).toHaveLength(1);
+  });
+
+  it('engine down: a clear message, nothing thrown', async () => {
+    const eng = fakeEngine(() => {});
+    eng.close();
+    const { call } = await appWith(httpLabelPrinter(eng.url, 'x', 2000));
+    const r = await call('POST', '/api/labels/T4489/print');
+    expect(r.status).toBe(502);
+    expect(r.body.error.message).toMatch(/לא זמין/);
+  });
+
+  it('counters cannot print', async () => {
+    const eng = fakeEngine((_q, s) => s.end('{}'));
+    const { app, call } = await appWith(httpLabelPrinter(eng.url, 'x'));
+    const mk = await app.inject({ method: 'POST', url: '/api/users', headers: { cookie: (await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } })).headers['set-cookie'] as string }, payload: { username: 'c1', displayName: 'סופר', role: 'counter', pin: '1357' } });
+    expect(mk.statusCode).toBeLessThan(300);
+    const lc = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'c1', pin: '1357' } });
+    const r = await app.inject({ method: 'POST', url: '/api/labels/T4489/print', headers: { cookie: `ic_session=${lc.cookies.find((c) => c.name === 'ic_session')!.value}` } });
+    eng.close();
+    expect(r.statusCode).toBe(403);
+    expect(eng.seen).toHaveLength(0);
+  });
+});

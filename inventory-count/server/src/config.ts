@@ -51,6 +51,9 @@ const schema = z.object({
   SMTP_HOST: z.string().trim().optional(),
   SMTP_PORT: z.coerce.number().int().default(25),
   MAIL_FROM: z.string().trim().optional(),
+  // Lab label engine (lab-refurb) reprint: base URL and a PRINT-ONLY token. Empty = no label button.
+  LABEL_PRINT_URL: z.string().trim().optional(),
+  LABEL_PRINT_TOKEN: z.string().trim().optional(),
   // Who is told by mail that a round was closed and waits for the SAP transfer (comma separated addresses).
   NOTIFY_ROUND_CLOSED_TO: z
     .string()

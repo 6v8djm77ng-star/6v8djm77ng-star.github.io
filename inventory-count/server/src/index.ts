@@ -9,6 +9,7 @@ import { createSapGateway } from './sap/index.js';
 import { startHttps } from './https.js';
 import { confirmRestart, watchRestart } from './restart.js';
 import { noopNotifier, smtpNotifier } from './notify/mailer.js';
+import { httpLabelPrinter } from './labels/printer.js';
 
 loadDotEnv();
 const cfg = loadConfig();
@@ -29,9 +30,12 @@ const notifier =
         (m) => console.log(m),
       )
     : noopNotifier;
+const labelPrinter =
+  cfg.LABEL_PRINT_URL && cfg.LABEL_PRINT_TOKEN ? httpLabelPrinter(cfg.LABEL_PRINT_URL, cfg.LABEL_PRINT_TOKEN) : undefined;
 const services = createServices(db, sap, {
   ...cfg,
   notifier,
+  labelPrinter,
   allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE,
   sapPosters: cfg.SAP_POSTERS,
   allowPosting: cfg.SAP_ALLOW_POSTING,

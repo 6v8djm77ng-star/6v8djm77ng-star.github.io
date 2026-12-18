@@ -7,6 +7,8 @@ import { z, ZodError } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db/database.js';
 import { CountingService } from '../domain/counting.js';
+import { LabelService } from '../domain/labels.js';
+import type { LabelPrinter } from '../labels/printer.js';
 import { AppError } from '../domain/errors.js';
 import { REPORTS, ReportService, type ReportType } from '../domain/reports.js';
 import { ReviewService, type ItemFilter, type ItemSort } from '../domain/review.js';
@@ -28,19 +30,21 @@ export interface Services {
   counting: CountingService;
   review: ReviewService;
   reports: ReportService;
+  labels: LabelService;
 }
 
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter },
 ): Services {
   const users = new UserService(db, cfg.sapPosters);
   const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
-  return { users, rounds, counting, review, reports };
+  const labels = new LabelService(db, cfg.labelPrinter);
+  return { users, rounds, counting, review, reports, labels };
 }
 
 export async function buildApp(opts: {
@@ -99,7 +103,13 @@ export async function buildApp(opts: {
 
   // ---------- health / meta ----------
   app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, companyName: opts.companyName ?? null, time: new Date().toISOString() }));
-  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, reports: REPORTS }));
+  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
+
+  // ---------- labels (lab engine, print only) ----------
+  app.post('/api/labels/:sn/print', manager, async (req) => {
+    const sn = z.string().min(1).max(20).parse((req.params as { sn: string }).sn);
+    return s.labels.print(u(req), sn);
+  });
 
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {

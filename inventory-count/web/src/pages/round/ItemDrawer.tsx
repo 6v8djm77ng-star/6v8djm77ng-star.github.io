@@ -17,13 +17,19 @@ import {
   TextField,
   Typography,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
 } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
+import PrintRounded from '@mui/icons-material/PrintRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type ItemHistory } from '../../api/client';
 import { ComparisonChip, Field, ItemStateChip } from '../../components/ui';
 import { dateTime, num, signed, TYPE_HE } from '../../format';
+import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 
@@ -55,6 +61,17 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
   const h = useQuery({
     queryKey: key,
     queryFn: () => api.get<ItemHistory>(`/api/rounds/${id}/items/${encodeURIComponent(target.warehouse)}/${encodeURIComponent(target.itemCode)}`),
+  });
+  const meta = useMeta();
+  const [printSn, setPrintSn] = useState<string | null>(null);
+  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const canPrint = (sn: string | null | undefined) => !!meta?.labelPrint && !!sn && /^[TMB]\d{1,9}$/i.test(sn.trim());
+  const printLabel = useMutation({
+    mutationFn: (sn: string) => api.post<{ printed: boolean }>(`/api/labels/${encodeURIComponent(sn)}/print`),
+    onSuccess: (r, sn) =>
+      setPrintMsg({ ok: true, text: r.printed ? `המדבקה ${sn} נשלחה למדפסת המעבדה.` : `המדבקה ${sn} נוצרה, אבל ההדפסה כבויה במנוע המעבדה.` }),
+    onError: (e, sn) => setPrintMsg({ ok: false, text: e instanceof ApiError ? e.message : `ההדפסה של ${sn} נכשלה.` }),
+    onSettled: () => setPrintSn(null),
   });
   const refresh = (next: ItemHistory) => {
     qc.setQueryData(key, next);
@@ -142,9 +159,22 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
                       title={x.serial !== x.mnfSerial ? `מס״ד מערכת: ${x.serial}` : undefined}
                       sx={x.found ? { bgcolor: tokens.successTint, color: tokens.success } : { bgcolor: tokens.dangerTint, color: tokens.danger }}
                       icon={x.found ? <CheckRounded /> : undefined}
+                      {...(canPrint(x.mnfSerial)
+                        ? { onDelete: () => setPrintSn(x.mnfSerial), deleteIcon: <PrintRounded aria-label={`הדפסת מדבקה ${x.mnfSerial}`} /> }
+                        : {})}
                     />
                   ))}
                 </Stack>
+                {meta?.labelPrint && (
+                  <Typography variant="body2" sx={{ mt: 1, fontSize: '0.8rem' }}>
+                    לחיצה על סמל המדפסת מדפיסה מדבקת מעבדה למס״ד. המדבקה יוצאת במדפסת המעבדה.
+                  </Typography>
+                )}
+                {printMsg && (
+                  <Alert severity={printMsg.ok ? 'success' : 'error'} sx={{ mt: 1 }} onClose={() => setPrintMsg(null)}>
+                    {printMsg.text}
+                  </Alert>
+                )}
               </Box>
             )}
 
@@ -274,6 +304,20 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
           </Stack>
         )}
       </Box>
+      <Dialog open={!!printSn} onClose={() => !printLabel.isPending && setPrintSn(null)} dir="rtl">
+        <DialogTitle>הדפסת מדבקת מעבדה</DialogTitle>
+        <DialogContent>
+          <Typography>
+            להדפיס מדבקה ל-<bdi>{printSn}</bdi>? המדבקה זהה למדבקה של הטכנאי, ונבנית מהנתונים ב-SAP. היא תצא במדפסת המעבדה.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPrintSn(null)} disabled={printLabel.isPending}>ביטול</Button>
+          <Button variant="contained" startIcon={<PrintRounded />} onClick={() => printSn && printLabel.mutate(printSn)} disabled={printLabel.isPending}>
+            {printLabel.isPending ? 'שולח…' : 'הדפסה'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

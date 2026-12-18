@@ -97,6 +97,8 @@ export interface Meta {
   itemCreate: boolean;
   /** Final step (Inventory Posting) is switched on in the server (SAP_ALLOW_POSTING). */
   sapPosting: boolean;
+  /** "Print label" next to T/M serials: the lab engine is configured (LABEL_PRINT_URL). */
+  labelPrint: boolean;
   reports: Record<string, string>;
 }
 export type Comparison = 'higher' | 'lower' | 'match';
