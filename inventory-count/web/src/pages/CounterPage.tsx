@@ -46,8 +46,7 @@ import { uuid } from '../uuid';
 import { compressPhoto } from '../photo';
 import { canScanLive, decodeBarcodeFromPhoto, LiveScanner } from '../components/BarcodeScanner';
 import PhotoCameraRounded from '@mui/icons-material/PhotoCameraRounded';
-import PrintRounded from '@mui/icons-material/PrintRounded';
-import { useLabelPrint } from '../components/LabelPrint';
+import { PrintLabelButton, useLabelPrint } from '../components/LabelPrint';
 
 interface Ctx {
   roundId: number;
@@ -711,7 +710,6 @@ function ItemList({
   const label = useLabelPrint(isManager);
   return (
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-      {label.dialog}
       <Box sx={{ px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}`, bgcolor: tokens.panel }}>
         <Typography variant="h4">{title}</Typography>
         {hint && <Typography variant="body2" sx={{ fontSize: '0.85rem' }}>{hint}</Typography>}
@@ -783,9 +781,7 @@ function ItemList({
                         {(() => {
                           const sn = label.printable(s.serial);
                           return sn ? (
-                            <IconButton aria-label={`הדפסת מדבקה ${sn}`} title="הדפסת מדבקה" onClick={() => label.open(sn)} sx={{ color: tokens.accent }}>
-                              <PrintRounded />
-                            </IconButton>
+                            <PrintLabelButton sn={sn} lp={label} color={tokens.accent} />
                           ) : null;
                         })()}
                         {s.found ? (

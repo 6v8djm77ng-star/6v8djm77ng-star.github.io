@@ -26,7 +26,8 @@ export function App() {
     queryKey: ['meta'],
     queryFn: () => api.get<Meta>('/api/meta'),
     enabled: !!me.data,
-    staleTime: Infinity,
+    staleTime: 5 * 60_000, // a newly enabled feature (e.g. label print) shows up without closing the tab
+    refetchOnWindowFocus: true,
   });
 
   useEffect(() => {

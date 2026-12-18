@@ -13,6 +13,8 @@ export class LabelService {
   constructor(
     private db: Db,
     private printer?: LabelPrinter,
+    /** The printer every tap goes to (LABEL_DEFAULT_PRINTER). Empty = the engine's own default (the lab). */
+    private defaultKey?: string,
   ) {}
 
   get enabled() {
@@ -48,13 +50,16 @@ export class LabelService {
       this.recent.delete(sn);
       throw new AppError('VALIDATION', 'המדפסת שנבחרה לא ברשימה. רעננו את הדף ונסו שוב.');
     }
-    const r = await this.printer.print(sn, printerKey);
-    audit(this.db, actor.id, r.ok ? 'label.print' : 'label.print_failed', 'serial', sn, { ...r, printer: printerKey ?? 'default' });
+    // No choice on the screen: the configured default. The engine itself rejects a key it does not know (bad_printer).
+    const key = printerKey ?? (this.defaultKey || undefined);
+    const r = await this.printer.print(sn, key);
+    audit(this.db, actor.id, r.ok ? 'label.print' : 'label.print_failed', 'serial', sn, { ...r, printer: key ?? 'lab' });
     if (!r.ok) {
       this.recent.delete(sn);
       const code = r.reason === 'not_found' ? 'NOT_FOUND' : r.reason === 'rate_limited' ? 'RATE_LIMITED' : r.reason === 'bad_printer' ? 'VALIDATION' : 'SAP_ERROR';
       throw new AppError(code, r.message);
     }
-    return { printed: r.printed };
+    const label = key ? ((await this.printers().catch(() => [])).find((p) => p.key === key)?.label ?? key) : 'מעבדה';
+    return { printed: r.printed, printer: label };
   }
 }

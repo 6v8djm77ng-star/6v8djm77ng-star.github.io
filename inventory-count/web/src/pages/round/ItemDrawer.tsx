@@ -17,6 +17,7 @@ import {
   TextField,
   Typography,
   Chip,
+  CircularProgress,
 } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
@@ -149,14 +150,14 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
                       icon={x.found ? <CheckRounded /> : undefined}
                       {...(() => {
                         const sn = label.printable(x.mnfSerial, x.serial);
-                        return sn ? { onDelete: () => label.open(sn), deleteIcon: <PrintRounded aria-label={`הדפסת מדבקה ${sn}`} /> } : {};
+                        return sn ? { onDelete: () => label.print(sn), deleteIcon: label.pendingSn === sn ? <CircularProgress size={16} /> : <PrintRounded aria-label={`הדפסת מדבקה ${sn}`} /> } : {};
                       })()}
                     />
                   ))}
                 </Stack>
                 {meta?.labelPrint && h.data.serials.some((x) => label.printable(x.mnfSerial, x.serial)) && (
                   <Typography variant="body2" sx={{ mt: 1, fontSize: '0.8rem' }}>
-                    לחיצה על סמל המדפסת מדפיסה מדבקת מעבדה למס״ד. בוחרים מדפסת בחלון ההדפסה.
+                    לחיצה על סמל המדפסת מדפיסה מיד מדבקה למס״ד.
                   </Typography>
                 )}
                 {label.message}
@@ -289,7 +290,6 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
           </Stack>
         )}
       </Box>
-      {label.dialog}
     </Stack>
   );
 }

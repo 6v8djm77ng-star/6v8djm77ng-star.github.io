@@ -37,6 +37,7 @@ const services = createServices(db, sap, {
   ...cfg,
   notifier,
   labelPrinter,
+  labelDefaultPrinter: cfg.LABEL_DEFAULT_PRINTER,
   allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE,
   sapPosters: cfg.SAP_POSTERS,
   allowPosting: cfg.SAP_ALLOW_POSTING,

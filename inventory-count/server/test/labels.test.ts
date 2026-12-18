@@ -5,9 +5,9 @@ import { buildApp, createServices } from '../src/http/app.js';
 import { MockSapGateway } from '../src/sap/mock.js';
 import { httpLabelPrinter, type LabelPrinter } from '../src/labels/printer.js';
 
-async function appWith(labelPrinter?: LabelPrinter) {
+async function appWith(labelPrinter?: LabelPrinter, labelDefaultPrinter?: string) {
   const db = openDatabase(':memory:');
-  const services = createServices(db, new MockSapGateway(), { warehouses: [{ code: '151', name: 'מחסן' }], labelPrinter });
+  const services = createServices(db, new MockSapGateway(), { warehouses: [{ code: '151', name: 'מחסן' }], labelPrinter, labelDefaultPrinter });
   await services.users.ensureBootstrapAdmin('admin', '9999');
   const app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
   const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } });
@@ -42,7 +42,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     expect((await call('GET', '/api/meta')).body.labelPrint).toBe(true);
     const r = await call('POST', '/api/labels/t4489/print');
     eng.close();
-    expect(r).toEqual({ status: 200, body: { printed: true } });
+    expect(r).toEqual({ status: 200, body: { printed: true, printer: 'מעבדה' } });
     expect(eng.seen).toEqual([{ url: '/api/reprint/T4489', token: 'print-only-token' }]);
     const a = db.prepare("SELECT action, entity_id FROM audit_log WHERE action LIKE 'label.%'").all();
     expect(a).toEqual([{ action: 'label.print', entity_id: 'T4489' }]);
@@ -104,6 +104,27 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
         if (q.url === '/api/reprint-printers') return s.end(JSON.stringify({ printers: [{ key: 'lab', label: 'מעבדה' }, { key: 'warehouse', label: 'מחסן' }] }));
         s.end('{"printed":true}');
       });
+
+    it('one tap: no choice on the screen, the label goes to the default printer (warehouse)', async () => {
+      const eng = engine();
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
+      const r = await call('POST', '/api/labels/B3478/print');
+      eng.close();
+      expect(r).toEqual({ status: 200, body: { printed: true, printer: 'מחסן' } });
+      expect(eng.seen.map((x) => x.url)).toContain('/api/reprint/B3478?printer=warehouse');
+    });
+
+    it('a default the engine does not know is refused by the engine, with a clear message', async () => {
+      const eng = fakeEngine((q, s) => {
+        s.setHeader('content-type', 'application/json');
+        if (q.url?.includes('printer=office')) { s.statusCode = 400; return s.end('{"error":"unknown printer"}'); }
+        s.end('{"printed":true}');
+      });
+      const { call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'office');
+      const r = await call('POST', '/api/labels/B3478/print');
+      eng.close();
+      expect(r.status).toBe(400);
+    });
 
     it('lists the printers the engine allows', async () => {
       const eng = engine();

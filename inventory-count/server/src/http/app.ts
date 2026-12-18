@@ -37,14 +37,14 @@ export interface Services {
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter; labelDefaultPrinter?: string },
 ): Services {
   const users = new UserService(db, cfg.sapPosters);
   const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
-  const labels = new LabelService(db, cfg.labelPrinter);
+  const labels = new LabelService(db, cfg.labelPrinter, cfg.labelDefaultPrinter);
   return { users, rounds, counting, review, reports, labels };
 }
 

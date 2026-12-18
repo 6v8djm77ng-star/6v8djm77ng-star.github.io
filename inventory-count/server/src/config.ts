@@ -57,6 +57,8 @@ const schema = z.object({
   // Lab label engine (lab-refurb) reprint: base URL and a PRINT-ONLY token. Empty = no label button.
   LABEL_PRINT_URL: z.string().trim().optional(),
   LABEL_PRINT_TOKEN: z.string().trim().optional(),
+  /** Printer key every tap goes to (the engine's LABEL_PRINTERS_EXTRA key, e.g. warehouse). Empty = the lab. */
+  LABEL_DEFAULT_PRINTER: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.union([z.literal(''), z.string().regex(/^[a-z0-9_-]{1,20}$/)]).default('warehouse')),
   // Who is told by mail that a round was closed and waits for the SAP transfer (comma separated addresses).
   NOTIFY_ROUND_CLOSED_TO: z
     .string()
