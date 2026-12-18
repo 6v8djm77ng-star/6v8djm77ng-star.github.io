@@ -51,7 +51,8 @@ export function httpLabelPrinter(baseUrl: string, token: string, timeoutMs = 600
 
   return {
     async print(sn, printerKey) {
-      const q = printerKey ? `?printer=${encodeURIComponent(printerKey)}` : '';
+      // copies=1: a counter's tap gives ONE sticker; the engine's LABEL_COPIES=2 (product + carton) stays for the lab.
+      const q = `?copies=1${printerKey ? `&printer=${encodeURIComponent(printerKey)}` : ''}`;
       let r: { status: number; data: Record<string, unknown> };
       try {
         r = await call('POST', `/api/reprint/${encodeURIComponent(sn)}${q}`);

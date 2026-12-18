@@ -43,7 +43,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     const r = await call('POST', '/api/labels/t4489/print');
     eng.close();
     expect(r).toEqual({ status: 200, body: { printed: true, printer: 'מעבדה' } });
-    expect(eng.seen).toEqual([{ url: '/api/reprint/T4489', token: 'print-only-token' }]);
+    expect(eng.seen).toEqual([{ url: '/api/reprint/T4489?copies=1', token: 'print-only-token' }]);
     const a = db.prepare("SELECT action, entity_id FROM audit_log WHERE action LIKE 'label.%'").all();
     expect(a).toEqual([{ action: 'label.print', entity_id: 'T4489' }]);
   });
@@ -111,7 +111,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
       const r = await call('POST', '/api/labels/B3478/print');
       eng.close();
       expect(r).toEqual({ status: 200, body: { printed: true, printer: 'מחסן' } });
-      expect(eng.seen.map((x) => x.url)).toContain('/api/reprint/B3478?printer=warehouse');
+      expect(eng.seen.map((x) => x.url)).toContain('/api/reprint/B3478?copies=1&printer=warehouse');
     });
 
     it('a default the engine does not know is refused by the engine, with a clear message', async () => {
@@ -139,7 +139,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
       const { call, db } = await appWith(httpLabelPrinter(eng.url, 'x'));
       expect((await call('POST', '/api/labels/T4489/print', { printer: 'warehouse' })).status).toBe(200);
       eng.close();
-      expect(eng.seen.map((x) => x.url)).toEqual(['/api/reprint-printers', '/api/reprint/T4489?printer=warehouse']);
+      expect(eng.seen.map((x) => x.url)).toEqual(['/api/reprint-printers', '/api/reprint/T4489?copies=1&printer=warehouse']);
       const d = JSON.parse((db.prepare("SELECT details FROM audit_log WHERE action='label.print'").get() as { details: string }).details);
       expect(d.printer).toBe('warehouse');
     });
