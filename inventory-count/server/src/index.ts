@@ -38,7 +38,8 @@ const services = createServices(db, sap, {
   notifier,
   labelPrinter,
   labelDefaultPrinter: cfg.LABEL_DEFAULT_PRINTER,
-  allowItemCreate: cfg.SAP_ALLOW_ITEM_CREATE,
+  // 18.12 (Izik): only Maly creates item masters in SAP, by hand. The app never does, whatever SAP_ALLOW_ITEM_CREATE says.
+  allowItemCreate: false,
   sapPosters: cfg.SAP_POSTERS,
   allowPosting: cfg.SAP_ALLOW_POSTING,
 });

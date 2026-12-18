@@ -188,6 +188,15 @@ export interface ItemRow {
   zoneNames: string;
   lastAt: string | null;
   openRecount: boolean;
+  /** Counters' notes on this item. */
+  notes: number;
+}
+/** A counter's free-text note next to an item. Never changes a quantity. */
+export interface ItemNote {
+  id: string;
+  text: string;
+  createdAt: string;
+  userName: string;
 }
 export interface Dashboard {
   round: Round;
@@ -219,6 +228,7 @@ export interface ItemHistory {
   actions: { id: string; qty: number; serial?: string | null; type: string; status: string; note: string | null; cancelReason: string | null; createdAt: string; userName: string; zoneName: string | null; cancelledBy: string | null }[];
   recounts: { id: number; note: string | null; status: string; createdAt: string; createdBy: string; assignedTo: string | null }[];
   approval: { approvedQty: number; note: string | null; approvedAt: string; approvedBy: string } | null;
+  notes: ItemNote[];
 }
 /** Item found in the reference company (TEST) for a code that is missing in the counted company. */
 export interface ReferenceItem {

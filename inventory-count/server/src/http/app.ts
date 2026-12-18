@@ -193,6 +193,16 @@ export async function buildApp(opts: {
     const body = z.object({ reason: z.string().min(1).max(500) }).parse(req.body);
     return s.counting.cancel(u(req), actionId, body.reason);
   });
+  app.get('/api/rounds/:id/notes', anyUser, async (req) => {
+    const q = z.object({ itemCode: z.string().min(1).max(64), warehouse: z.string().optional() }).parse(req.query);
+    return { notes: s.counting.notes(u(req), roundId(req), q.itemCode, q.warehouse) };
+  });
+  app.post('/api/rounds/:id/notes', anyUser, async (req) => {
+    const body = z
+      .object({ id: z.string().uuid(), warehouse: z.string().optional(), itemCode: z.string().min(1).max(64), text: z.string().min(1).max(300) })
+      .parse(req.body);
+    return { note: s.counting.addNote(u(req), roundId(req), body) };
+  });
   app.get('/api/rounds/:id/reference', anyUser, async (req) => {
     const q = z.object({ code: z.string().max(64), warehouse: z.string().optional() }).parse(req.query);
     return s.counting.referenceLookup(u(req), roundId(req), q.code, q.warehouse);
@@ -275,7 +285,7 @@ export async function buildApp(opts: {
   app.get('/api/rounds/:id/items', manager, async (req) => {
     const q = z
       .object({
-        filter: z.enum(['all', 'counted', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'approved']).default('all'),
+        filter: z.enum(['all', 'counted', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'approved', 'notes']).default('all'),
         sort: z.enum(['code', 'recent']).default('code'),
         warehouse: z.string().optional(),
         q: z.string().max(100).optional(),

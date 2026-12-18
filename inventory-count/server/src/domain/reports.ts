@@ -10,6 +10,7 @@ export const REPORTS = {
   not_counted: 'פריטים שלא נספרו',
   zero_found: 'יתרת אפס שנמצאה',
   exceptions: 'פריטים חריגים',
+  notes: 'הערות סופרים',
   by_user: 'לפי סופר',
   by_zone: 'לפי אזור',
   multi_zone: 'מק"טים ביותר מאזור',
@@ -152,6 +153,15 @@ export class ReportService {
               statusHe: e.reviewStatus === 'resolved' ? 'נבדק' : 'ממתין',
               reviewNote: (e.reviewNote as string) ?? '',
             })),
+          },
+        ];
+        break;
+      case 'notes':
+        sections = [
+          {
+            name: REPORTS[type],
+            columns: [t('מחסן', 'warehouse', 8), t('מק"ט', 'itemCode', 16), t('תיאור', 'itemName', 36), t('הערה', 'text', 50), t('סופר', 'userName', 16), t('נכתב', 'createdAt', 18)],
+            rows: this.review.allNotes(roundId).map((x) => ({ ...x, itemName: x.itemName ?? '', createdAt: fmtDate(x.createdAt) })),
           },
         ];
         break;

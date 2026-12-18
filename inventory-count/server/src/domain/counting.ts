@@ -79,6 +79,47 @@ export class CountingService {
     }
   }
 
+  /**
+   * A counter's free-text note next to an item (e.g. "carton damaged"). It never changes a quantity and is not sent
+   * to SAP; managers see it in review and in the reports. Idempotent by id (a retry after a network error).
+   */
+  addNote(user: User, roundId: number, input: { id: string; warehouse?: string; itemCode: string; text: string }): ItemNote {
+    if (!UUID.test(input.id)) throw new AppError('VALIDATION', 'מזהה הערה לא תקין');
+    const text = input.text.trim();
+    if (!text) throw new AppError('VALIDATION', 'ההערה ריקה');
+    if (text.length > 300) throw new AppError('VALIDATION', 'הערה עד 300 תווים');
+    const existing = this.db.prepare('SELECT user_id, round_id FROM item_notes WHERE id=?').get(input.id) as
+      | { user_id: number; round_id: number }
+      | undefined;
+    if (existing) {
+      if (existing.user_id !== user.id || existing.round_id !== roundId) throw new AppError('CONFLICT', 'מזהה הערה כבר בשימוש');
+      return this.notes(user, roundId, input.itemCode, input.warehouse).find((n) => n.id === input.id)!;
+    }
+    const ctx = this.context(user, roundId, input.warehouse);
+    if (ctx.status !== 'open') throw new AppError('ROUND_NOT_ACTIVE', 'אפשר לכתוב הערה רק בסבב פתוח');
+    const item = this.db
+      .prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
+      .get(roundId, ctx.warehouse, input.itemCode);
+    if (!item) throw new AppError('NOT_FOUND', 'הפריט לא קיים במחסן הזה. פריט שלא במחסן מדווחים כפריט חריג.');
+    this.db
+      .prepare('INSERT INTO item_notes (id, round_id, warehouse, item_code, user_id, text) VALUES (?,?,?,?,?,?)')
+      .run(input.id, roundId, ctx.warehouse, input.itemCode, user.id, text);
+    audit(this.db, user.id, 'item.note', 'item', `${ctx.warehouse}/${input.itemCode}`, { roundId, noteId: input.id });
+    return this.notes(user, roundId, input.itemCode, input.warehouse).find((n) => n.id === input.id)!;
+  }
+
+  /** Notes on one item in the counter's warehouse (all counters' notes: they carry no quantities). */
+  notes(user: User, roundId: number, itemCode: string, warehouse?: string): ItemNote[] {
+    const ctx = this.context(user, roundId, warehouse);
+    return this.db
+      .prepare(
+        `SELECT n.id, n.text, n.created_at AS createdAt, u.display_name AS userName
+         FROM item_notes n JOIN users u ON u.id=n.user_id
+         WHERE n.round_id=? AND n.warehouse=? AND n.item_code=? ORDER BY n.created_at`,
+      )
+      .all(roundId, ctx.warehouse, itemCode) as ItemNote[];
+  }
+
   /** Resolves where this user counts. Counters must be assigned; managers may count any round warehouse. */
   context(user: User, roundId: number, warehouse?: string): Ctx {
     const round = this.rounds.get(roundId);
@@ -538,6 +579,13 @@ interface ActionRow {
   note: string | null;
   created_at: string;
   serial: string | null;
+}
+
+export interface ItemNote {
+  id: string;
+  text: string;
+  createdAt: string;
+  userName: string;
 }
 
 interface SerialRow {

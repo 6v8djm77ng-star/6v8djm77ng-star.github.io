@@ -310,8 +310,7 @@ async function main() {
   if (env.SAP_SQL_DATABASE) await checkSql().catch((e) => fail(`SQL: ${e instanceof Error ? e.message : e}`));
   if (env.SAP_LOOKUP_DATABASE) await checkLookup().catch((e) => warn(`reference company ${env.SAP_LOOKUP_DATABASE}: ${e instanceof Error ? e.message : e}`));
   else warn('SAP_LOOKUP_DATABASE is empty: unknown units will not get a description from TEST');
-  if (env.SAP_ALLOW_ITEM_CREATE === 'true') warn('SAP_ALLOW_ITEM_CREATE=true: managers can create item masters in SAP from TEST');
-  else ok('item creation in SAP is off (SAP_ALLOW_ITEM_CREATE)');
+  ok('item creation in SAP is off (the app never creates item masters; only Maly, in SAP)');
   if (!has('no-sl') && env.SL_URL && env.SL_USER && env.SL_PASSWORD) {
     await checkServiceLayer().catch((e) => fail(`Service Layer at ${env.SL_URL}: ${e instanceof Error ? e.message : e}`));
   }

@@ -25,9 +25,11 @@ export interface ItemRow {
   zoneNames: string;
   lastAt: string | null;
   openRecount: boolean;
+  /** Counters' free-text notes on this item (no effect on quantities). */
+  notes: number;
 }
 
-export type ItemFilter = 'all' | 'counted' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'approved';
+export type ItemFilter = 'all' | 'counted' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'approved' | 'notes';
 /** code: same SKU in all warehouses side by side. recent: last counted first. */
 export type ItemSort = 'code' | 'recent';
 
@@ -83,7 +85,9 @@ export class ReviewService {
                 COALESCE(agg.zones,0) AS zones, COALESCE(agg.zone_names,'') AS zone_names, agg.last_at,
                 ap.approved_qty,
                 EXISTS (SELECT 1 FROM recount_requests r WHERE r.round_id=s.round_id AND r.warehouse=s.warehouse
-                          AND r.item_code=s.item_code AND r.status='open') AS open_recount
+                          AND r.item_code=s.item_code AND r.status='open') AS open_recount,
+                (SELECT COUNT(*) FROM item_notes n WHERE n.round_id=s.round_id AND n.warehouse=s.warehouse
+                   AND n.item_code=s.item_code) AS notes
          FROM snapshot_items s
          LEFT JOIN agg ON agg.warehouse=s.warehouse AND agg.item_code=s.item_code
          LEFT JOIN approvals ap ON ap.round_id=s.round_id AND ap.warehouse=s.warehouse AND ap.item_code=s.item_code
@@ -93,7 +97,7 @@ export class ReviewService {
       .all(...[roundId, roundId, ...(opts.warehouse ? [opts.warehouse] : [])]) as Raw[];
 
     let items = rows
-      .filter((r) => r.sap_qty !== 0 || r.counted !== null || r.recounted !== null || r.approved_qty !== null)
+      .filter((r) => r.sap_qty !== 0 || r.counted !== null || r.recounted !== null || r.approved_qty !== null || r.notes > 0)
       .map(toItem);
     if (opts.sort === 'recent') {
       // Last counted first; untouched items keep SKU order after them.
@@ -116,6 +120,8 @@ export class ReviewService {
         return items.filter((i) => i.openRecount || i.recounted !== null);
       case 'approved':
         return items.filter((i) => i.approvedQty !== null);
+      case 'notes':
+        return items.filter((i) => i.notes > 0);
       default:
         return items;
     }
@@ -238,9 +244,17 @@ export class ReviewService {
          FROM snapshot_serials x WHERE x.round_id=? AND x.warehouse=? AND x.item_code=? ORDER BY found, mnfSerial`,
       )
       .all(roundId, warehouse, itemCode) as { mnfSerial: string; serial: string; found: number }[];
+    const notes = this.db
+      .prepare(
+        `SELECT n.id, n.text, n.created_at AS createdAt, u.display_name AS userName
+         FROM item_notes n JOIN users u ON u.id=n.user_id
+         WHERE n.round_id=? AND n.warehouse=? AND n.item_code=? ORDER BY n.created_at`,
+      )
+      .all(roundId, warehouse, itemCode);
     return {
       warehouse,
       itemCode,
+      notes,
       serials: serials.map((x) => ({ ...x, found: !!x.found })),
       itemName: snap.item_name,
       barcodes: snap.barcodes ? snap.barcodes.split(' ') : [],
@@ -250,6 +264,18 @@ export class ReviewService {
       recounts,
       approval: approval ?? null,
     };
+  }
+
+  /** Every counter note in the round, newest first (report + review list). */
+  allNotes(roundId: number) {
+    return this.db
+      .prepare(
+        `SELECT n.warehouse, n.item_code AS itemCode, s.item_name AS itemName, n.text, n.created_at AS createdAt, u.display_name AS userName
+         FROM item_notes n JOIN users u ON u.id=n.user_id
+         LEFT JOIN snapshot_items s ON s.round_id=n.round_id AND s.warehouse=n.warehouse AND s.item_code=n.item_code
+         WHERE n.round_id=? ORDER BY n.created_at DESC`,
+      )
+      .all(roundId) as { warehouse: string; itemCode: string; itemName: string | null; text: string; createdAt: string; userName: string }[];
   }
 
   requestRecount(actor: User, roundId: number, input: { warehouse: string; itemCode: string; assignedTo?: number | null; note?: string }) {
@@ -359,6 +385,7 @@ interface Raw {
   last_at: string | null;
   approved_qty: number | null;
   open_recount: number;
+  notes: number;
 }
 
 function toItem(r: Raw): ItemRow {
@@ -383,5 +410,6 @@ function toItem(r: Raw): ItemRow {
     zoneNames: r.zone_names,
     lastAt: r.last_at,
     openRecount: !!r.open_recount,
+    notes: r.notes,
   };
 }

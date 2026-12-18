@@ -202,6 +202,19 @@ const migrations: string[] = [
   ALTER TABLE rounds ADD COLUMN sap_posted_by INTEGER REFERENCES users(id);
   ALTER TABLE rounds ADD COLUMN sap_manual_lines TEXT;
   `,
+  // v7: a free-text note a counter types next to an item. Never changes a quantity; reviewers read it.
+  `
+  CREATE TABLE item_notes (
+    id         TEXT PRIMARY KEY,
+    round_id   INTEGER NOT NULL REFERENCES rounds(id),
+    warehouse  TEXT NOT NULL,
+    item_code  TEXT NOT NULL,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE INDEX ix_item_notes ON item_notes(round_id, warehouse, item_code);
+  `,
 ];
 
 export function openDatabase(path: string): Db {

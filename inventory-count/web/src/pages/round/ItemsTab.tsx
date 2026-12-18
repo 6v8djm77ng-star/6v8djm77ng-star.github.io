@@ -21,6 +21,7 @@ import {
   Typography,
 } from '@mui/material';
 import SearchRounded from '@mui/icons-material/SearchRounded';
+import StickyNote2Outlined from '@mui/icons-material/StickyNote2Outlined';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api, type ItemRow } from '../../api/client';
@@ -40,6 +41,7 @@ const FILTERS = [
   { v: 'multi_zone', l: 'ביותר מאזור' },
   { v: 'recount', l: 'ספירה חוזרת' },
   { v: 'approved', l: 'אושרו' },
+  { v: 'notes', l: 'עם הערות' },
 ] as const;
 
 export function ItemsTab({ data }: { data: RoundData }) {
@@ -179,6 +181,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
                         <Typography sx={{ fontSize: 'inherit', overflowWrap: 'anywhere' }}>
                           {r.itemName}
                         </Typography>
+                        {r.notes > 0 && <NotesBadge n={r.notes} />}
                       </TableCell>
                       <TableCell align="left">{num(r.sapQty)}</TableCell>
                       <TableCell align="left">{num(r.counted)}</TableCell>
@@ -261,10 +264,21 @@ function ItemCards({ rows, onOpen }: { rows: ItemRow[]; onOpen: (r: ItemRow) => 
               <ItemStateChip state={r.state} />
               {r.comparison && <ComparisonChip value={r.comparison} />}
               {r.zones > 1 && <Typography variant="body2" sx={{ color: tokens.warning, fontWeight: 600 }}>{r.zoneNames}</Typography>}
+              {r.notes > 0 && <NotesBadge n={r.notes} />}
             </Stack>
           </ButtonBase>
         </Box>
       ))}
+    </Box>
+  );
+}
+
+/** "Has counter notes" marker: the note text itself is in the item drawer. */
+function NotesBadge({ n }: { n: number }) {
+  return (
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: tokens.accent, fontWeight: 600, fontSize: '0.8rem' }}>
+      <StickyNote2Outlined sx={{ fontSize: 16 }} />
+      {n === 1 ? 'הערה' : `${n} הערות`}
     </Box>
   );
 }

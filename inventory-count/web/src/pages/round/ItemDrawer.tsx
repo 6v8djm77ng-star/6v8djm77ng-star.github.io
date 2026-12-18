@@ -210,6 +210,22 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
               )}
             </Box>
 
+            {h.data.notes.length > 0 && (
+              <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: tokens.accentTint }}>
+                <Typography variant="h4" sx={{ mb: 1 }}>הערות סופרים</Typography>
+                <Stack spacing={1}>
+                  {h.data.notes.map((n) => (
+                    <Box key={n.id}>
+                      <Typography sx={{ color: 'text.primary', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{n.text}</Typography>
+                      <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+                        {n.userName} · {dateTime(n.createdAt)}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </Box>
+            )}
+
             {h.data.recounts.length > 0 && (
               <Box>
                 <Typography variant="h4" sx={{ mb: 1 }}>בקשות לספירה חוזרת</Typography>

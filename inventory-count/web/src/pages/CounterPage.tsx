@@ -24,6 +24,7 @@ import ReplayRounded from '@mui/icons-material/ReplayRounded';
 import ReportProblemOutlined from '@mui/icons-material/ReportProblemOutlined';
 import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import PhotoCameraOutlined from '@mui/icons-material/PhotoCameraOutlined';
+import StickyNote2Outlined from '@mui/icons-material/StickyNote2Outlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -31,6 +32,7 @@ import {
   ApiError,
   type BlindItem,
   type CountResult,
+  type ItemNote,
   type MyAction,
   type MyAssignment,
   type ReferenceItem,
@@ -620,8 +622,96 @@ function ItemEntry({
         <Typography variant="body2" sx={{ textAlign: 'center' }}>
           Enter שומר וחוזר לסריקה. יתרת SAP תוצג אחרי השמירה.
         </Typography>
+        <ItemNotes ctx={ctx} item={item} online={online} disabled={disabled} warehouseParam={warehouseParam} />
       </Stack>
     </Paper>
+  );
+}
+
+/**
+ * A free-text note next to the item (Izik 18.12). It never changes the count and is not sent to SAP; the reviewers
+ * see it in the review screen and the "הערות סופרים" report. Lives inside the count form, so its field is multiline
+ * (Enter = new line, never submits the count) and its button is type="button".
+ */
+function ItemNotes({ ctx, item, online, disabled, warehouseParam }: { ctx: Ctx; item: BlindItem; online: boolean; disabled: boolean; warehouseParam?: string }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const noteId = useRef(uuid());
+  const key = ['item-notes', ctx.roundId, item.warehouse, item.itemCode];
+  const list = useQuery({
+    queryKey: key,
+    queryFn: () =>
+      api.get<{ notes: ItemNote[] }>(
+        `/api/rounds/${ctx.roundId}/notes?itemCode=${encodeURIComponent(item.itemCode)}${warehouseParam ? `&warehouse=${encodeURIComponent(warehouseParam)}` : ''}`,
+      ),
+  });
+  const save = useMutation({
+    mutationFn: () =>
+      api.post<{ note: ItemNote }>(`/api/rounds/${ctx.roundId}/notes`, {
+        id: noteId.current,
+        itemCode: item.itemCode,
+        text: text.trim(),
+        ...(warehouseParam ? { warehouse: warehouseParam } : {}),
+      }),
+    onSuccess: () => {
+      setText('');
+      setOpen(false);
+      noteId.current = uuid();
+      void qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const notes = list.data?.notes ?? [];
+  return (
+    <Box sx={{ borderTop: `1px solid ${tokens.line}`, pt: 2 }}>
+      {notes.length > 0 && (
+        <Stack spacing={1} sx={{ mb: 1.5 }}>
+          {notes.map((n) => (
+            <Box key={n.id} sx={{ p: 1.25, borderRadius: 2, bgcolor: tokens.accentTint }}>
+              <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{n.text}</Typography>
+              <Typography variant="body2" sx={{ fontSize: '0.75rem' }}>
+                {n.userName} · {time(n.createdAt)}
+              </Typography>
+            </Box>
+          ))}
+        </Stack>
+      )}
+      {!open ? (
+        <Button type="button" variant="text" startIcon={<StickyNote2Outlined />} onClick={() => setOpen(true)} disabled={disabled}>
+          הוספת הערה לפריט
+        </Button>
+      ) : (
+        <Stack spacing={1.25}>
+          <TextField
+            label="הערה (לא משנה את הכמות)"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value.slice(0, 300));
+              noteId.current = uuid();
+            }}
+            multiline
+            minRows={2}
+            autoFocus
+            helperText={`${text.length}/300 · הבקרה תראה את ההערה`}
+          />
+          {save.error && <Alert severity="error">{save.error instanceof ApiError ? save.error.message : 'ההערה לא נשמרה'}</Alert>}
+          <Stack direction="row" spacing={1}>
+            <Button
+              type="button"
+              variant="contained"
+              onClick={() => save.mutate()}
+              disabled={!text.trim() || !online || disabled || save.isPending}
+              startIcon={save.isPending ? <CircularProgress size={18} color="inherit" /> : undefined}
+            >
+              {save.isPending ? 'שומר…' : 'שמירת הערה'}
+            </Button>
+            <Button type="button" onClick={() => { setOpen(false); setText(''); }} disabled={save.isPending}>
+              ביטול
+            </Button>
+          </Stack>
+        </Stack>
+      )}
+    </Box>
   );
 }
 
