@@ -89,6 +89,19 @@ export interface Assignment {
   warehouse: string;
   finishedAt: string | null;
 }
+/** A company the user can switch to: a separate instance with its own data and SAP login. */
+export interface CompanyLink {
+  key: string;
+  label: string;
+  urls: string[];
+}
+/** Public (no login): which company this instance is, and where the others are. */
+export interface Health {
+  companyName: string | null;
+  companyKey: string | null;
+  companies: CompanyLink[];
+  sapMode: 'mock' | 'live';
+}
 export interface Meta {
   warehouses: { code: string; name: string }[];
   sapMode: 'mock' | 'live';

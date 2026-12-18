@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { z, ZodError } from 'zod';
 import type { Config } from '../config.js';
+import type { CompanyLink } from '../companies.js';
 import type { Db } from '../db/database.js';
 import { CountingService } from '../domain/counting.js';
 import { LabelService } from '../domain/labels.js';
@@ -51,6 +52,9 @@ export async function buildApp(opts: {
   services: Services;
   sapMode: 'mock' | 'live';
   companyName?: string;
+  /** Company switcher (public: shown on the login screen too). */
+  companyKey?: string;
+  companies?: CompanyLink[];
   cookieSecure: boolean;
   /** Session cookie name. Instances on the same host need different names: browsers share cookies across ports. */
   cookieName?: string;
@@ -102,7 +106,14 @@ export async function buildApp(opts: {
   const roundId = (req: FastifyRequest) => z.coerce.number().int().positive().parse((req.params as { id: string }).id);
 
   // ---------- health / meta ----------
-  app.get('/api/health', async () => ({ ok: true, sapMode: opts.sapMode, companyName: opts.companyName ?? null, time: new Date().toISOString() }));
+  app.get('/api/health', async () => ({
+    ok: true,
+    sapMode: opts.sapMode,
+    companyName: opts.companyName ?? null,
+    companyKey: opts.companyKey ?? null,
+    companies: opts.companies ?? [],
+    time: new Date().toISOString(),
+  }));
   app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
 
   // ---------- labels (lab engine, print only) ----------

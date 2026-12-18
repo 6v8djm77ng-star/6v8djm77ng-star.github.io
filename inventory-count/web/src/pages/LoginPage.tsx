@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/material';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type User } from '../api/client';
 import { tokens } from '../theme/theme';
+import { CompanyPicker } from '../components/CompanySwitcher';
+import { useHealth } from '../hooks';
 
 export function LoginPage() {
   const qc = useQueryClient();
@@ -11,12 +13,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Public: tells the user which SAP company this instance counts before they log in.
-  const health = useQuery({
-    queryKey: ['health'],
-    queryFn: () => api.get<{ companyName: string | null }>('/api/health'),
-    staleTime: Infinity,
-  });
-  const company = health.data?.companyName;
+  const company = useHealth()?.companyName;
   useEffect(() => {
     if (company) document.title = `ספירת מלאי – ${company}`;
   }, [company]);
@@ -44,9 +41,7 @@ export function LoginPage() {
             <Typography variant="h2" component="h1">
               ספירת מלאי
             </Typography>
-            {company && (
-              <Typography sx={{ fontWeight: 700, fontSize: '1.1rem', color: tokens.accent }}>{company}</Typography>
-            )}
+            <CompanyPicker />
             <Typography variant="body2">מחסני המעבדה · כניסה עם שם משתמש וקוד אישי</Typography>
           </Stack>
           {error && <Alert severity="error">{error}</Alert>}

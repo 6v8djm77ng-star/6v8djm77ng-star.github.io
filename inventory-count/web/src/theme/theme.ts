@@ -25,6 +25,9 @@ export const tokens = {
   danger: '#B42318',
   dangerTint: '#FBE9E7',
   focus: '#2B7FB0',
+  // Second company (Uniko): a distinct hue so nobody counts in the wrong company by mistake.
+  company2: '#5B3A8C',
+  company2Tint: '#EFE9F6',
 } as const;
 
 export const rtlCache = createCache({ key: 'muirtl', stylisPlugins: [prefixer, rtlPlugin] });

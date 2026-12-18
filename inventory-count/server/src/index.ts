@@ -10,6 +10,7 @@ import { startHttps } from './https.js';
 import { confirmRestart, watchRestart } from './restart.js';
 import { noopNotifier, smtpNotifier } from './notify/mailer.js';
 import { httpLabelPrinter } from './labels/printer.js';
+import { parseCompanyLinks } from './companies.js';
 
 loadDotEnv();
 const cfg = loadConfig();
@@ -49,6 +50,8 @@ const app = await buildApp({
   services,
   sapMode: cfg.SAP_MODE,
   companyName: cfg.COMPANY_NAME || undefined,
+  companyKey: cfg.COMPANY_KEY || undefined,
+  companies: parseCompanyLinks(cfg.COMPANY_LINKS),
   cookieSecure: cfg.COOKIE_SECURE,
   cookieName: cfg.SESSION_COOKIE || undefined,
   webDist: resolve(here, '../../web/dist'),

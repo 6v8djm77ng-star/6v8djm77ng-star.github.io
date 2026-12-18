@@ -7,6 +7,7 @@ import { api, type User } from '../api/client';
 import { useMeta, useOnline } from '../hooks';
 import { tokens } from '../theme/theme';
 import { OnlineBadge } from './ui';
+import { CompanySwitcher } from './CompanySwitcher';
 
 export function AppShell({ user, children }: { user: User; children: ReactNode }) {
   const qc = useQueryClient();
@@ -48,13 +49,7 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
             >
               ספירת מלאי
             </Typography>
-            {meta?.companyName && (
-              <Typography
-                sx={{ px: 1, py: 0.25, borderRadius: 1, bgcolor: tokens.accentTint, color: tokens.accent, fontWeight: 700, fontSize: '0.85rem', whiteSpace: 'nowrap' }}
-              >
-                {meta.companyName}
-              </Typography>
-            )}
+            <CompanySwitcher />
           </Stack>
 
           {user.role === 'manager' && (

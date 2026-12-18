@@ -23,6 +23,9 @@ const schema = z.object({
   SESSION_COOKIE: z.string().regex(/^[A-Za-z0-9_]*$/).optional(),
   // Shown in the header and login screen so each instance shows which SAP company it counts.
   COMPANY_NAME: z.string().trim().max(60).optional(),
+  // Company switcher: this instance's key and every company's links (see companies.ts). Empty = no switcher.
+  COMPANY_KEY: z.string().trim().toLowerCase().optional(),
+  COMPANY_LINKS: z.string().optional(),
   BOOTSTRAP_ADMIN_USERNAME: z.string().default('admin'),
   BOOTSTRAP_ADMIN_PIN: z.string().optional(),
   WAREHOUSES: z.string().default('15:מחסן מעבדה,151:מחסן צבר'),

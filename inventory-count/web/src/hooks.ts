@@ -1,9 +1,13 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type Meta, type User } from './api/client';
+import { api, type Health, type Meta, type User } from './api/client';
 
 export const MetaContext = createContext<Meta | null>(null);
 export const useMeta = () => useContext(MetaContext);
+
+/** Public instance info: company name and the company switcher links. */
+export const useHealth = () =>
+  useQuery({ queryKey: ['health'], queryFn: () => api.get<Health>('/api/health'), staleTime: Infinity }).data;
 
 /** The signed-in user (same cache entry the app shell loads). */
 export const useMe = () =>
