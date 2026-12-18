@@ -135,11 +135,12 @@ export interface CountResult {
   itemCode: string;
   itemName: string;
   qty: number;
-  sapQty: number;
+  /** null for a counter (blind count) */
+  sapQty: number | null;
   totalCounted: number;
   totalRecounted: number;
   comparedQty: number;
-  comparison: Comparison;
+  comparison: Comparison | null;
   createdAt: string;
   duplicate: boolean;
   serial: string | null;

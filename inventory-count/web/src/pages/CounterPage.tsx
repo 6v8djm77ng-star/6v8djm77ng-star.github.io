@@ -59,6 +59,11 @@ interface Ctx {
 }
 
 /** Counter screen. Counters get their assignment; managers open it per round (/count/:roundId?wh=). */
+/** A quantity with more digits than this is a barcode scanned into the wrong field (item 9). */
+const QTY_MAX_DIGITS = 5;
+/** Above this, saving takes a second tap (item 9). */
+const LARGE_QTY = 500;
+
 export function CounterPage({ user }: { user: User }) {
   const params = useParams();
   const [search, setSearch] = useSearchParams();
@@ -498,7 +503,17 @@ function ItemEntry({
   onCancel: () => void;
   onSaved: (r: CountResult) => void;
 }) {
-  const [qty, setQty] = useState('');
+  const [qty, setQtyRaw] = useState('');
+  // Item 9 (Izik 18.12): a barcode scanned into the quantity field used to be cut to 7 digits and saved as a huge
+  // quantity. Now anything longer than QTY_MAX_DIGITS is treated as a barcode: the field is cleared and the counter told.
+  const [scanWarn, setScanWarn] = useState(false);
+  // ...and a quantity above LARGE_QTY needs a second, explicit tap (no SAP figure to compare with: the count is blind).
+  const [confirmedLarge, setConfirmedLarge] = useState<number | null>(null);
+  const setQty = (v: string) => {
+    setScanWarn(false);
+    setConfirmedLarge(null);
+    setQtyRaw(v);
+  };
   const serialMode = item.serialManaged;
   const [serial, setSerial] = useState(item.matchedSerial ?? '');
   const serialRef = useRef<HTMLInputElement>(null);
@@ -526,10 +541,16 @@ function ItemEntry({
 
   const n = qty === '' ? NaN : Number(qty);
   const valid = serialMode ? serial.trim().length > 0 : Number.isInteger(n) && n >= 0 && n <= 1_000_000;
+  const needsLargeConfirm = !serialMode && valid && n > LARGE_QTY && confirmedLarge !== n;
   const step = (d: number) => setQty(String(Math.max(0, (Number.isFinite(n) ? n : 0) + d)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (valid && online && !disabled && !save.isPending) save.mutate();
+    if (!valid || !online || disabled || save.isPending) return;
+    if (needsLargeConfirm) {
+      setConfirmedLarge(n);
+      return;
+    }
+    save.mutate();
   };
 
   return (
@@ -591,7 +612,15 @@ function ItemEntry({
             inputRef={qtyRef}
             label="כמות שספרתי (יחידות)"
             value={qty}
-            onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 7))}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '');
+              if (digits.length > QTY_MAX_DIGITS) {
+                setQty('');
+                setScanWarn(true);
+                return;
+              }
+              setQty(digits);
+            }}
             disabled={disabled}
             fullWidth
             inputProps={{ inputMode: 'numeric', enterKeyHint: 'done', style: { fontSize: '2rem', fontWeight: 700, textAlign: 'center', paddingBlock: 10 } }}
@@ -600,6 +629,17 @@ function ItemEntry({
             <AddRounded />
           </Button>
         </Stack>
+        )}
+
+        {scanWarn && !serialMode && (
+          <Alert severity="warning" onClose={() => setScanWarn(false)}>
+            נראה שנסרק ברקוד לתוך שדה הכמות. הכמות נמחקה – הקלידו את מספר היחידות.
+          </Alert>
+        )}
+        {!serialMode && valid && n > LARGE_QTY && confirmedLarge === n && (
+          <Alert severity="warning">
+            כמות חריגה: <b>{num(n)}</b> יחידות. לחיצה נוספת תשמור. אם זו טעות – תקנו את הכמות.
+          </Alert>
         )}
 
         {save.error && (
@@ -613,14 +653,25 @@ function ItemEntry({
           type="submit"
           variant="contained"
           size="large"
+          color={!serialMode && valid && n > LARGE_QTY ? 'warning' : 'primary'}
           disabled={!valid || !online || disabled || save.isPending}
           startIcon={save.isPending ? <CircularProgress size={20} color="inherit" /> : <CheckRounded />}
           sx={{ minHeight: 64, fontSize: '1.2rem' }}
         >
-          {save.isPending ? 'שומר…' : !online ? 'אין חיבור – לא ניתן לשמור' : serialMode ? 'נמצא – ספירת יחידה אחת' : 'הוסף לספירה'}
+          {save.isPending
+            ? 'שומר…'
+            : !online
+              ? 'אין חיבור – לא ניתן לשמור'
+              : serialMode
+                ? 'נמצא – ספירת יחידה אחת'
+                : needsLargeConfirm
+                  ? `כמות חריגה (${num(n)}) – לבדיקה`
+                  : confirmedLarge === n && n > LARGE_QTY
+                    ? `כן, לשמור ${num(n)} יחידות`
+                    : 'הוסף לספירה'}
         </Button>
         <Typography variant="body2" sx={{ textAlign: 'center' }}>
-          Enter שומר וחוזר לסריקה. יתרת SAP תוצג אחרי השמירה.
+          Enter שומר וחוזר לסריקה.
         </Typography>
         <ItemNotes ctx={ctx} item={item} online={online} disabled={disabled} warehouseParam={warehouseParam} />
       </Stack>
@@ -728,7 +779,9 @@ function LastSaved({
   onCancelled: () => void;
 }) {
   const isRecount = result.type === 'recount';
-  const tone = result.comparison === 'match' ? tokens.success : result.comparison === 'higher' ? tokens.warning : tokens.danger;
+  // A counter gets no SAP quantity (blind count, Izik 18.12): show only what was counted. A manager still sees the diff.
+  const blind = result.sapQty == null || result.comparison == null;
+  const tone = blind ? tokens.success : result.comparison === 'match' ? tokens.success : result.comparison === 'higher' ? tokens.warning : tokens.danger;
   const cancel = useMutation({
     mutationFn: () => api.post(`/api/counts/${result.actionId}/cancel`, { reason: 'בוטל מיד אחרי השמירה' }),
     onSuccess: onCancelled,
@@ -748,11 +801,19 @@ function LastSaved({
         <Typography variant="body2">{time(result.createdAt)}</Typography>
       </Stack>
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1.5} rowGap={1} sx={{ mt: 1 }}>
-        <Typography variant="body2" sx={{ color: 'text.primary' }}>
-          SAP <b>{num(result.sapQty)}</b> · {isRecount ? 'חוזרת' : 'נספר'} <b>{num(result.comparedQty)}</b> · הפרש{' '}
-          <Box component="b" dir="ltr" sx={{ color: tone, unicodeBidi: 'isolate' }}>{signed(result.comparedQty - result.sapQty)}</Box>
-        </Typography>
-        <ComparisonChip value={result.comparison} />
+        {result.sapQty == null || result.comparison == null ? (
+          <Typography variant="body2" sx={{ color: 'text.primary' }}>
+            {isRecount ? 'סה״כ בספירה החוזרת' : 'סה״כ נספר לפריט'} <b>{num(result.comparedQty)}</b>
+          </Typography>
+        ) : (
+          <>
+            <Typography variant="body2" sx={{ color: 'text.primary' }}>
+              SAP <b>{num(result.sapQty)}</b> · {isRecount ? 'חוזרת' : 'נספר'} <b>{num(result.comparedQty)}</b> · הפרש{' '}
+              <Box component="b" dir="ltr" sx={{ color: tone, unicodeBidi: 'isolate' }}>{signed(result.comparedQty - result.sapQty)}</Box>
+            </Typography>
+            <ComparisonChip value={result.comparison} />
+          </>
+        )}
         <Box sx={{ flex: 1 }} />
         <Button size="small" startIcon={<ReplayRounded />} onClick={onMore}>
           {result.serial ? 'מס״ד נוסף לפריט' : 'עוד כמות לפריט'}

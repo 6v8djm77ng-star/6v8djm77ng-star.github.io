@@ -310,7 +310,13 @@ export async function buildApp(opts: {
   });
   app.post('/api/rounds/:id/approvals', manager, async (req) => {
     const body = z
-      .object({ warehouse: z.string(), itemCode: z.string(), qty: z.number(), note: z.string().max(500).optional() })
+      .object({
+        warehouse: z.string(),
+        itemCode: z.string(),
+        qty: z.number(),
+        note: z.string().max(500).optional(),
+        confirmUncountedZero: z.boolean().optional(),
+      })
       .parse(req.body);
     return s.review.approve(u(req), roundId(req), body);
   });

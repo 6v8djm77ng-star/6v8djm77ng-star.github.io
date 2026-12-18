@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -17,7 +17,9 @@ import {
   TextField,
   Typography,
   Chip,
+  Checkbox,
   CircularProgress,
+  FormControlLabel,
 } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import CheckRounded from '@mui/icons-material/CheckRounded';
@@ -31,14 +33,21 @@ import { useMeta } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 
+type Target = { warehouse: string; itemCode: string };
+
 export function ItemDrawer({
   data,
   target,
   onClose,
+  next,
+  onOpen,
 }: {
   data: RoundData;
-  target: { warehouse: string; itemCode: string } | null;
+  target: Target | null;
   onClose: () => void;
+  /** the next item in the list as it is shown now (item 4: "approve and next"); null = this is the last one */
+  next?: Target | null;
+  onOpen?: (t: Target) => void;
 }) {
   return (
     <Drawer
@@ -47,12 +56,33 @@ export function ItemDrawer({
       onClose={onClose}
       PaperProps={{ sx: { width: { xs: '100%', sm: 560 }, maxWidth: '100%' } }}
     >
-      {target && <ItemDetail key={`${target.warehouse}-${target.itemCode}`} data={data} target={target} onClose={onClose} />}
+      {target && (
+        <ItemDetail
+          key={`${target.warehouse}-${target.itemCode}`}
+          data={data}
+          target={target}
+          onClose={onClose}
+          next={next ?? null}
+          onOpen={onOpen}
+        />
+      )}
     </Drawer>
   );
 }
 
-function ItemDetail({ data, target, onClose }: { data: RoundData; target: { warehouse: string; itemCode: string }; onClose: () => void }) {
+function ItemDetail({
+  data,
+  target,
+  onClose,
+  next,
+  onOpen,
+}: {
+  data: RoundData;
+  target: Target;
+  onClose: () => void;
+  next: Target | null;
+  onOpen?: (t: Target) => void;
+}) {
   const id = data.round.id;
   const qc = useQueryClient();
   const key = ['item', id, target.warehouse, target.itemCode];
@@ -72,10 +102,20 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
   const [assignee, setAssignee] = useState<number | ''>('');
   const [approveQty, setApproveQty] = useState('');
   const [approveNote, setApproveNote] = useState('');
+  const [zeroOk, setZeroOk] = useState(false);
+  // Prefilled once, and only from a real figure: an item nobody counted starts EMPTY, never 0 (Izik: no zeroing).
+  const prefilled = useRef(false);
   useEffect(() => {
     const s = h.data?.summary;
-    if (s && approveQty === '') setApproveQty(String(s.approvedQty ?? s.recounted ?? s.counted ?? 0));
-  }, [h.data, approveQty]);
+    if (!h.data || prefilled.current) return;
+    prefilled.current = true;
+    const v = h.data.approval?.approvedQty ?? s?.approvedQty ?? s?.recounted ?? s?.counted ?? null;
+    if (v !== null) setApproveQty(String(v));
+  }, [h.data]);
+  const uncounted = !!h.data && h.data.actions.every((a) => a.status !== 'saved');
+  const zeroUncounted = uncounted && approveQty !== '' && Number(approveQty) === 0;
+  // "approve and next" (item 4): the next item is taken when the button is pressed, before the list refreshes
+  const goNext = useRef<Target | null>(null);
 
   const recount = useMutation({
     mutationFn: () =>
@@ -87,9 +127,29 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
     onSuccess: (r) => (refresh(r), setRecountNote('')),
   });
   const approve = useMutation({
-    mutationFn: () => api.post<ItemHistory>(`/api/rounds/${id}/approvals`, { ...target, qty: Number(approveQty), note: approveNote || undefined }),
-    onSuccess: (r) => (refresh(r), setApproveNote('')),
+    mutationFn: () =>
+      api.post<ItemHistory>(`/api/rounds/${id}/approvals`, {
+        ...target,
+        qty: Number(approveQty),
+        note: approveNote || undefined,
+        ...(zeroUncounted ? { confirmUncountedZero: true } : {}),
+      }),
+    onSuccess: (r) => {
+      refresh(r);
+      setApproveNote('');
+      const n = goNext.current;
+      goNext.current = null;
+      if (n && onOpen) onOpen(n);
+    },
+    onError: () => {
+      goNext.current = null;
+    },
   });
+  const canApprove = approveQty !== '' && !approve.isPending && (!zeroUncounted || zeroOk);
+  const doApprove = (andNext: boolean) => {
+    goNext.current = andNext ? next : null;
+    approve.mutate();
+  };
   const revoke = useMutation({
     mutationFn: () => api.post<ItemHistory>(`/api/rounds/${id}/approvals/revoke`, target),
     onSuccess: refresh,
@@ -281,19 +341,46 @@ function ItemDetail({ data, target, onClose }: { data: RoundData; target: { ware
                     size="small"
                     label="כמות מאושרת"
                     value={approveQty}
-                    onChange={(e) => setApproveQty(e.target.value.replace(/\D/g, ''))}
+                    onChange={(e) => {
+                      setApproveQty(e.target.value.replace(/\D/g, '').slice(0, 7));
+                      setZeroOk(false);
+                    }}
+                    placeholder={uncounted ? 'לא נספר' : undefined}
                     inputProps={{ inputMode: 'numeric' }}
                     sx={{ maxWidth: { sm: 150 } }}
                   />
                   <TextField size="small" label="הערה" value={approveNote} onChange={(e) => setApproveNote(e.target.value)} fullWidth />
                 </Stack>
+                {uncounted && approveQty === '' && (
+                  <Typography variant="body2">הפריט לא נספר. כדי לאשר, הקלידו כמות.</Typography>
+                )}
+                {zeroUncounted && (
+                  <Alert severity="warning">
+                    הפריט לא נספר, ואישור 0 יאפס את המלאי שלו ב-SAP (יתרה היום: {num(h.data.sapQty)}).
+                    <FormControlLabel
+                      sx={{ display: 'flex', mt: 0.5 }}
+                      control={<Checkbox size="small" checked={zeroOk} onChange={(e) => setZeroOk(e.target.checked)} />}
+                      label="בדקתי – הפריט לא נמצא, לאפס"
+                    />
+                  </Alert>
+                )}
                 {(approve.error || revoke.error) && (
                   <Alert severity="error">{((approve.error ?? revoke.error) as ApiError).message}</Alert>
                 )}
-                <Stack direction="row" spacing={1}>
-                  <Button variant="contained" onClick={() => approve.mutate()} disabled={approveQty === '' || approve.isPending}>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {next && onOpen && (
+                    <Button variant="contained" onClick={() => doApprove(true)} disabled={!canApprove}>
+                      אשר והבא
+                    </Button>
+                  )}
+                  <Button variant={next && onOpen ? 'outlined' : 'contained'} onClick={() => doApprove(false)} disabled={!canApprove}>
                     אישור כמות
                   </Button>
+                  {next && onOpen && (
+                    <Button onClick={() => onOpen(next)} disabled={approve.isPending}>
+                      דלג לבא
+                    </Button>
+                  )}
                   {h.data.approval && (
                     <Button onClick={() => revoke.mutate()} disabled={revoke.isPending}>
                       ביטול האישור

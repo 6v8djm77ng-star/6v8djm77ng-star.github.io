@@ -14,6 +14,8 @@ import { ExceptionsTab } from './round/ExceptionsTab';
 import { TeamTab } from './round/TeamTab';
 import { CloseTab } from './round/CloseTab';
 import { ReviewClosePanel } from './round/ReviewClosePanel';
+import { FinishCountDialog } from './round/FinishCountDialog';
+import { useState } from 'react';
 
 export interface RoundData {
   round: Round;
@@ -33,6 +35,7 @@ export function RoundPage() {
   const id = Number(useParams().id);
   const location = useLocation();
   const qc = useQueryClient();
+  const [confirmFinish, setConfirmFinish] = useState(false);
   const q = useQuery({
     queryKey: ['round', id],
     queryFn: () => api.get<RoundData>(`/api/rounds/${id}`),
@@ -40,7 +43,9 @@ export function RoundPage() {
   });
   const status = useMutation({
     mutationFn: (s: RoundStatus) => api.post<{ round: Round }>(`/api/rounds/${id}/status`, { status: s }),
+    onError: () => setConfirmFinish(false),
     onSuccess: () => {
+      setConfirmFinish(false);
       void qc.invalidateQueries({ queryKey: ['round', id] });
       void qc.invalidateQueries({ queryKey: ['dashboard', id] });
       void qc.invalidateQueries({ queryKey: ['rounds'] });
@@ -77,7 +82,7 @@ export function RoundPage() {
               <Button variant="outlined" startIcon={<PauseRounded />} onClick={() => status.mutate('paused')} disabled={status.isPending}>
                 השהיה
               </Button>
-              <Button variant="contained" startIcon={<FactCheckOutlined />} onClick={() => status.mutate('review')} disabled={status.isPending}>
+              <Button variant="contained" startIcon={<FactCheckOutlined />} onClick={() => setConfirmFinish(true)} disabled={status.isPending}>
                 סיום ספירה
               </Button>
             </>
@@ -94,6 +99,14 @@ export function RoundPage() {
           )}
         </Stack>
       </Stack>
+      <FinishCountDialog
+        open={confirmFinish}
+        roundId={round.id}
+        assignments={q.data.assignments}
+        pending={status.isPending}
+        onCancel={() => setConfirmFinish(false)}
+        onConfirm={() => status.mutate('review')}
+      />
       {status.error && <Alert severity="error">{status.error instanceof ApiError ? status.error.message : 'הפעולה נכשלה'}</Alert>}
       <ReviewClosePanel round={round} />
 

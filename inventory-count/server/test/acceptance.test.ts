@@ -75,7 +75,8 @@ const count = (who: ReturnType<typeof call>, itemCode: string, qty: number, extr
 describe('spec §17 acceptance scenarios', () => {
   it('A: warehouses are fully separated', async () => {
     // alice counts 12 in 151, manager counts 4 in 15
-    expect((await count(alice, '1111', 12)).body.result.sapQty).toBe(35);
+    // a counter never gets the SAP quantity, also not after saving (Izik 18.12, item 11)
+    expect((await count(alice, '1111', 12)).body.result.sapQty).toBeNull();
     const m15 = await mgr('POST', `/api/rounds/${roundId}/counts`, { id: randomUUID(), itemCode: '1111', qty: 4, warehouse: '15' });
     expect(m15.body.result.sapQty).toBe(20);
 
@@ -94,8 +95,8 @@ describe('spec §17 acceptance scenarios', () => {
     expect(found.itemCode).toBe('2222');
 
     const r = (await count(alice, '2222', 8)).body.result;
-    expect(r.sapQty).toBe(0);
-    expect(r.comparison).toBe('higher');
+    expect(r.sapQty).toBeNull();
+    expect(r.comparison).toBeNull();
 
     const zero = (await mgr('GET', `/api/rounds/${roundId}/items?filter=zero_found`)).body.items;
     expect(zero).toHaveLength(1);
@@ -153,7 +154,8 @@ describe('spec §17 acceptance scenarios', () => {
       expect(JSON.stringify(blind)).not.toMatch(/sap|35/i);
     }
     const r = (await count(alice, '1111', 30)).body.result;
-    expect(r).toMatchObject({ sapQty: 35, totalCounted: 30, comparison: 'lower' });
+    expect(r).toMatchObject({ sapQty: null, totalCounted: 30, comparison: null });
+    expect(JSON.stringify(r)).not.toMatch(/35|lower|higher|match/);
     // counters cannot reach manager endpoints that expose quantities
     expect((await alice('GET', `/api/rounds/${roundId}/items`)).status).toBe(403);
     expect((await alice('GET', `/api/rounds/${roundId}/dashboard`)).status).toBe(403);

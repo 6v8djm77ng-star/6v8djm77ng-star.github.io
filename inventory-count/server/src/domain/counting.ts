@@ -36,11 +36,13 @@ export interface CountResult {
   itemCode: string;
   itemName: string;
   qty: number;
-  sapQty: number;
+  /** null for a counter: counting is blind (Izik 18.12, item 11). Managers still get it. */
+  sapQty: number | null;
   totalCounted: number;
   totalRecounted: number;
   comparedQty: number;
-  comparison: Comparison;
+  /** null for a counter, like sapQty */
+  comparison: Comparison | null;
   createdAt: string;
   duplicate: boolean;
   serial: string | null;
@@ -328,7 +330,7 @@ export class CountingService {
       if (existing.user_id !== user.id || existing.round_id !== roundId) {
         throw new AppError('CONFLICT', 'מזהה פעולה כבר בשימוש');
       }
-      return this.result(existing, true);
+      return this.result(existing, true, user);
     }
 
     const ctx = this.context(user, roundId, input.warehouse);
@@ -391,7 +393,7 @@ export class CountingService {
     // Counting again after "finished" means the counter is back at work.
     this.db.prepare('UPDATE assignments SET finished_at=NULL WHERE round_id=? AND user_id=? AND finished_at IS NOT NULL').run(roundId, user.id);
     const row = this.db.prepare('SELECT * FROM count_actions WHERE id=?').get(input.id) as ActionRow;
-    return this.result(row, false);
+    return this.result(row, false, user);
   }
 
   private totals(roundId: number, warehouse: string, itemCode: string) {
@@ -404,7 +406,10 @@ export class CountingService {
       .get(roundId, warehouse, itemCode) as { counted: number; recounted: number };
   }
 
-  private result(a: ActionRow, duplicate: boolean): CountResult {
+  private result(a: ActionRow, duplicate: boolean, user: User): CountResult {
+    // Blind count (Izik 18.12, item 11): a counter never sees the SAP quantity or the difference, also not
+    // after saving - otherwise a count can be "corrected" until it matches SAP. Managers review, so they see it.
+    const reveal = user.role === 'manager';
     const item = this.db
       .prepare('SELECT * FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
       .get(a.round_id, a.warehouse, a.item_code) as SnapRow;
@@ -417,11 +422,11 @@ export class CountingService {
       itemCode: a.item_code,
       itemName: item.item_name,
       qty: a.qty,
-      sapQty: item.sap_qty,
+      sapQty: reveal ? item.sap_qty : null,
       totalCounted: t.counted,
       totalRecounted: t.recounted,
       comparedQty: compared,
-      comparison: compare(compared, item.sap_qty),
+      comparison: reveal ? compare(compared, item.sap_qty) : null,
       createdAt: a.created_at,
       duplicate,
       serial: a.serial ? this.displaySerial(a.round_id, a.warehouse, a.item_code, a.serial) : null,

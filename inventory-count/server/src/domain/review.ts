@@ -295,12 +295,26 @@ export class ReviewService {
   }
 
   /** Manager's final decision for an item. Closes any open recount request. */
-  approve(actor: User, roundId: number, input: { warehouse: string; itemCode: string; qty: number; note?: string }) {
+  approve(
+    actor: User,
+    roundId: number,
+    input: { warehouse: string; itemCode: string; qty: number; note?: string; confirmUncountedZero?: boolean },
+  ) {
     const round = this.rounds.get(roundId);
     if (round.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור. יש להחזיר אותו לבקרה כדי לשנות אישורים.');
     this.assertItem(roundId, input.warehouse, input.itemCode);
     const qty = Number(input.qty);
     if (!Number.isInteger(qty) || qty < 0) throw new AppError('VALIDATION', 'כמות מאושרת חייבת להיות מספר שלם, 0 ומעלה');
+    // Izik: an item nobody counted is never zeroed by accident. Approving 0 for it is the decision "it is not there",
+    // which then reaches SAP - so it takes an explicit confirmation from the screen (item 1, closed on the server 18.12).
+    if (qty === 0 && !input.confirmUncountedZero) {
+      const saved = this.db
+        .prepare("SELECT COUNT(*) AS n FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved'")
+        .get(roundId, input.warehouse, input.itemCode) as { n: number };
+      if (saved.n === 0) {
+        throw new AppError('VALIDATION', 'הפריט לא נספר. אישור 0 יאפס את המלאי שלו ב-SAP – נדרש אישור מפורש.');
+      }
+    }
     this.db.transaction(() => {
       this.db
         .prepare(

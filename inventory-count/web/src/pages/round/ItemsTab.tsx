@@ -70,6 +70,13 @@ export function ItemsTab({ data }: { data: RoundData }) {
   });
   const rows = items.data ?? [];
   const pageRows = useMemo(() => rows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage), [rows, page, rowsPerPage]);
+  // Item 4 ("approve and next"): the item after the open one, in the list as filtered and sorted now (all pages).
+  const nextOf = (t: { warehouse: string; itemCode: string } | null) => {
+    if (!t) return null;
+    const i = rows.findIndex((r) => r.warehouse === t.warehouse && r.itemCode === t.itemCode);
+    const n = i >= 0 ? rows[i + 1] : undefined;
+    return n ? { warehouse: n.warehouse, itemCode: n.itemCode } : null;
+  };
 
   const setParam = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -225,7 +232,7 @@ export function ItemsTab({ data }: { data: RoundData }) {
         )}
       </Paper>
 
-      <ItemDrawer data={data} target={open} onClose={() => setOpen(null)} />
+      <ItemDrawer data={data} target={open} onClose={() => setOpen(null)} next={nextOf(open)} onOpen={setOpen} />
     </Stack>
   );
 }
