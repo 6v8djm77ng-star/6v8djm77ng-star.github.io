@@ -46,6 +46,8 @@ import { uuid } from '../uuid';
 import { compressPhoto } from '../photo';
 import { canScanLive, decodeBarcodeFromPhoto, LiveScanner } from '../components/BarcodeScanner';
 import PhotoCameraRounded from '@mui/icons-material/PhotoCameraRounded';
+import PrintRounded from '@mui/icons-material/PrintRounded';
+import { useLabelPrint } from '../components/LabelPrint';
 
 interface Ctx {
   roundId: number;
@@ -468,6 +470,7 @@ function CountWorkspace({
             canFound={(i) => online && !blocked && (ctx.status !== 'review' || i.recountRequested)}
             pendingSerial={quickFound.isPending ? quickFound.variables?.serial : undefined}
             onFound={(i, serial) => quickFound.mutate({ itemCode: i.itemCode, serial, id: uuid() })}
+            isManager={user.role === 'manager'}
           />
         )}
       </Stack>
@@ -691,6 +694,7 @@ function ItemList({
   canFound,
   pendingSerial,
   onFound,
+  isManager,
 }: {
   title: string;
   hint?: string;
@@ -702,9 +706,12 @@ function ItemList({
   canFound: (i: BlindItem) => boolean;
   pendingSerial?: string;
   onFound: (i: BlindItem, serial: string) => void;
+  isManager: boolean;
 }) {
+  const label = useLabelPrint(isManager);
   return (
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+      {label.dialog}
       <Box sx={{ px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}`, bgcolor: tokens.panel }}>
         <Typography variant="h4">{title}</Typography>
         {hint && <Typography variant="body2" sx={{ fontSize: '0.85rem' }}>{hint}</Typography>}
@@ -772,7 +779,15 @@ function ItemList({
                       <Typography component="bdi" dir="ltr" sx={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '0.02em' }}>
                         {s.serial}
                       </Typography>
-                      <Box sx={{ marginInlineStart: 'auto !important' }}>
+                      <Box sx={{ marginInlineStart: 'auto !important', display: 'flex', alignItems: 'center', gap: 1 }}>
+                        {(() => {
+                          const sn = label.printable(s.serial);
+                          return sn ? (
+                            <IconButton aria-label={`הדפסת מדבקה ${sn}`} title="הדפסת מדבקה" onClick={() => label.open(sn)} sx={{ color: tokens.accent }}>
+                              <PrintRounded />
+                            </IconButton>
+                          ) : null;
+                        })()}
                         {s.found ? (
                           <Stack direction="row" alignItems="center" spacing={0.5} sx={{ color: tokens.accent, fontWeight: 600 }}>
                             <CheckRounded fontSize="small" />
@@ -801,6 +816,7 @@ function ItemList({
           ))}
         </Box>
       )}
+      {label.message && <Box sx={{ px: 2, pb: 1.5 }}>{label.message}</Box>}
     </Paper>
   );
 }
