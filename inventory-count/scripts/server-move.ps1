@@ -33,7 +33,8 @@ function Need($machine) { if ((hostname) -ne $machine) { Fail "WRONG MACHINE - t
 function Admin { $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent()); if (-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Fail 'Run PowerShell as Administrator - nothing done' } }
 function Health($port) { try { Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 5 } catch { $null } }
 function Svc($slug) { "inventory-count-$slug" }
-function Tailscale { $t = Get-Command tailscale -ErrorAction SilentlyContinue; if ($t) { return $t.Source }; $f = 'C:\Program Files\Tailscale\tailscale.exe'; if (Test-Path $f) { return $f }; Fail 'tailscale.exe not found' }
+# -CommandType Application: a plain Get-Command tailscale finds this very function (empty .Source) - the 18.12 import bug
+function Tailscale { $t = @(Get-Command tailscale.exe -CommandType Application -ErrorAction SilentlyContinue)[0]; if ($t) { return $t.Source }; $f = 'C:\Program Files\Tailscale\tailscale.exe'; if (Test-Path $f) { return $f }; Fail 'tailscale.exe not found' }
 function SetKey([string]$text, [string]$key, [string]$value) {
   if ($text -match "(?m)^$key=.*$") { return [regex]::Replace($text, "(?m)^$key=.*$", "$key=$value") }
   return $text.TrimEnd("`r", "`n") + "`r`n$key=$value`r`n"
