@@ -33,6 +33,6 @@ if (-not (Get-SmbShare $Share -ErrorAction SilentlyContinue)) {
 }
 'user:  ' + (Get-LocalUser $User).Enabled
 'share: ' + ((Get-SmbShareAccess $Share | ForEach-Object { "$($_.AccountName)=$($_.AccessRight)" }) -join ', ')
-$entry = "$(Get-Date -Format 'yyyy-MM-dd HH:mm') | CRM DB backup target | created local user $User (no groups), $Dir (ACL: SYSTEM, Administrators, $User modify), hidden share $Share | why: off-server copy of the CRM database backups from SERVER2025 | rollback: Remove-SmbShare '$Share' -Force; Remove-LocalUser $User; Remove-Item '$Dir' -Recurse"
+$entry = "$(Get-Date -Format 'yyyy-MM-dd HH:mm') | created local user $User (no groups), folder $Dir (SYSTEM, Administrators, $User modify), hidden share $Share - off-server copy of SERVER2025 CRM DB backups | claude:crm-db-backup-1219 | Remove-SmbShare '$Share' -Force; Remove-LocalUser $User; Remove-Item '$Dir' -Recurse |"
 if ($cl) { Add-Content $cl[0].FullName $entry -Encoding UTF8; 'CHANGELOG entry added to ' + $cl[0].FullName } else { 'NO CHANGELOG FOUND - entry to record manually:'; $entry }
 'SHARE OK. Next on SERVER2025: -Step offsite (dry-run, then -Apply)'
