@@ -60,23 +60,26 @@ if ($Step -eq 'install') {
   if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
 
   New-Item -ItemType Directory -Force $Root, $Sec, $Work | Out-Null; Lock-Dir $Sec; Lock-Dir $Work
-  $zip = "$Work\pg17.zip"
-  if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 250MB) { 'downloading (~370 MB)...'; Invoke-WebRequest $url -OutFile $zip -UseBasicParsing }
-  else { 'zip already downloaded - reusing' }
-  # Extract only the server/client parts. pgAdmin 4 has paths over 260 chars that break Expand-Archive.
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $z = [IO.Compression.ZipFile]::OpenRead($zip); $n = 0
-  try {
-    foreach ($e in $z.Entries) {
-      if ($e.FullName -notmatch '^pgsql/(bin|lib|share)/' -or $e.FullName.EndsWith('/')) { continue }
-      $dest = Join-Path $Root ($e.FullName -replace '/', '\')
-      New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
-      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true); $n++
-    }
-  } finally { $z.Dispose() }
-  "extracted $n files"
-  foreach ($x in 'postgres','initdb','pg_ctl','psql','pg_dump','pg_restore') { if (-not (Test-Path "$Bin\$x.exe")) { throw "missing $x.exe after extract" } }
-  Remove-Item $zip
+  $have = @('postgres','initdb','pg_ctl','psql','pg_dump','pg_restore') | Where-Object { -not (Test-Path "$Bin\$_.exe") }
+  if (-not $have -and (Test-Path "$Root\pgsql\share\postgres.bki")) { 'binaries already extracted - skipping download' } else {
+    $zip = "$Work\pg17.zip"
+    if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 250MB) { 'downloading (~370 MB)...'; Invoke-WebRequest $url -OutFile $zip -UseBasicParsing }
+    else { 'zip already downloaded - reusing' }
+    # Extract only the server/client parts. pgAdmin 4 has paths over 260 chars that break Expand-Archive.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($zip); $n = 0
+    try {
+      foreach ($e in $z.Entries) {
+        if ($e.FullName -notmatch '^pgsql/(bin|lib|share)/' -or $e.FullName.EndsWith('/')) { continue }
+        $dest = Join-Path $Root ($e.FullName -replace '/', '\')
+        New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true); $n++
+      }
+    } finally { $z.Dispose() }
+    "extracted $n files"
+    foreach ($x in 'postgres','initdb','pg_ctl','psql','pg_dump','pg_restore') { if (-not (Test-Path "$Bin\$x.exe")) { throw "missing $x.exe after extract" } }
+    Remove-Item $zip
+  }
   & "$Bin\postgres.exe" --version
   foreach ($s in 'postgres','crm_app') { if (-not (Test-Path "$Sec\$s.pw")) { [IO.File]::WriteAllText("$Sec\$s.pw", (New-Secret)) } }
   # initdb runs without the Administrators group: pre-create the data dir for this user + the service account.
