@@ -175,6 +175,8 @@ interface PostingPreview {
   open: boolean;
   post: PostLine[];
   manual: PostLine[];
+  /** SAP's in-warehouse qty in the counting document differs from the frozen snapshot: not posted automatically */
+  mismatch: PostLine[];
   moved: PostLine[];
   unitsUp: number;
   unitsDown: number;
@@ -187,6 +189,7 @@ interface PostLine {
   countedQty: number;
   inWhsQty: number;
   variance: number;
+  snapshotQty?: number;
 }
 
 /**
@@ -291,8 +294,11 @@ function SapTransfer({ round }: { round: Round }) {
             <Alert severity="success">
               המלאי עודכן ב-SAP · מסמך עדכון ספירה {round.sapPostingNum} · {round.sapPostedBy ?? ''} · {dateTime(round.sapPostedAt)}
             </Alert>
-            {round.sapManualLines.length > 0 && (
-              <ManualLines lines={round.sapManualLines} docNum={round.sapDocNum} />
+            {round.sapManualLines.some((l) => l.reason !== 'mismatch') && (
+              <ManualLines lines={round.sapManualLines.filter((l) => l.reason !== 'mismatch')} docNum={round.sapDocNum} />
+            )}
+            {round.sapManualLines.some((l) => l.reason === 'mismatch') && (
+              <MismatchLines lines={round.sapManualLines.filter((l) => l.reason === 'mismatch')} docNum={round.sapDocNum} />
             )}
             {round.sapMovedLines.some((l) => l.stage === 'post') && <MovedLines lines={round.sapMovedLines.filter((l) => l.stage === 'post')} />}
           </Stack>
@@ -310,6 +316,7 @@ function SapTransfer({ round }: { round: Round }) {
             <Typography>
               יעודכנו <b>{num(p.post.length)}</b> שורות לפי המלאי ב-SAP עכשיו: תוספת <b>{num(p.unitsUp)}</b> יחידות, הורדה <b>{num(p.unitsDown)}</b> יחידות.
             </Typography>
+            {p.mismatch.length > 0 && <MismatchLines lines={p.mismatch} docNum={p.docNum} pending />}
             {p.manual.length > 0 && <ManualLines lines={p.manual} docNum={p.docNum} pending />}
             {p.moved.length > 0 && (
               <Alert severity="warning">
@@ -430,6 +437,55 @@ function ManualLines({
                 <TableCell align="left">{num(l.inWhsQty)}</TableCell>
                 <TableCell align="left">{num(l.countedQty)}</TableCell>
                 <TableCell align="left" sx={{ fontWeight: 700 }}>{signed(l.variance)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    </Stack>
+  );
+}
+
+/**
+ * TEST_OIG 19.12: SAP fills the counting line's "in warehouse" qty itself. Where it differs from the frozen snapshot
+ * the managers approved against, posting would move stock by a difference nobody saw - so these are left out.
+ */
+function MismatchLines({
+  lines,
+  docNum,
+  pending,
+}: {
+  lines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; snapshotQty?: number; itemName?: string }[];
+  docNum: number | null;
+  pending?: boolean;
+}) {
+  return (
+    <Stack spacing={1}>
+      <Alert severity="error">
+        ב-{num(lines.length)} פריטים הכמות ש-SAP רושם במסמך הספירה {docNum ?? ''} שונה מהכמות שצולמה בפתיחת הסבב, ולפיה אושרו ההפרשים. הם{' '}
+        {pending ? 'לא יעודכנו' : 'לא עודכנו'} אוטומטית, כדי שהמלאי לא יזוז בהפרש שאף אחד לא בדק. יש לבדוק ב-SAP ולעדכן ידנית.
+      </Alert>
+      <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>מחסן</TableCell>
+              <TableCell>מק״ט</TableCell>
+              <TableCell>תיאור</TableCell>
+              <TableCell align="left">בצילום</TableCell>
+              <TableCell align="left">SAP במסמך</TableCell>
+              <TableCell align="left">נספר</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {lines.map((l) => (
+              <TableRow key={`${l.warehouse}-${l.itemCode}`}>
+                <TableCell>{l.warehouse}</TableCell>
+                <TableCell>{l.itemCode}</TableCell>
+                <TableCell>{l.itemName ?? ''}</TableCell>
+                <TableCell align="left">{num(l.snapshotQty ?? 0)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>{num(l.inWhsQty)}</TableCell>
+                <TableCell align="left">{num(l.countedQty)}</TableCell>
               </TableRow>
             ))}
           </TableBody>

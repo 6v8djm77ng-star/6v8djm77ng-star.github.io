@@ -371,8 +371,10 @@ export class LiveSapGateway implements SapGateway {
     remarks: string;
     lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
   }) {
+    const priceSource = await this.postingPriceSource();
     const doc = (await this.sl('POST', '/InventoryPostings', {
       CountDate: input.countDate,
+      ...(priceSource ? { PriceSource: priceSource } : {}),
       Remarks: input.remarks.slice(0, 250),
       InventoryPostingLines: input.lines.map((l) => ({
         ItemCode: l.itemCode,
@@ -384,6 +386,25 @@ export class LiveSapGateway implements SapGateway {
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };
     return { docEntry: doc.DocumentEntry, docNum: doc.DocumentNumber };
+  }
+
+  /**
+   * TEST_OIG 19.12: without an explicit PriceSource SAP filled in a default it then refused ("Invalid value '3'
+   * [OIQR.PriceSrc]"). Use SL_POSTING_PRICE_SOURCE, else the price source of the company's latest stock posting
+   * (READ-ONLY GET), so the posting values variances the way this company already does.
+   */
+  private async postingPriceSource(): Promise<string | undefined> {
+    const set = this.cfg.SL_POSTING_PRICE_SOURCE?.trim();
+    if (set) return set;
+    try {
+      const r = (await this.sl('GET', '/InventoryPostings?$select=PriceSource&$orderby=DocumentEntry%20desc&$top=1')) as {
+        value?: { PriceSource?: string }[];
+      };
+      const v = r?.value?.[0]?.PriceSource;
+      return typeof v === 'string' && v ? v : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async close() {

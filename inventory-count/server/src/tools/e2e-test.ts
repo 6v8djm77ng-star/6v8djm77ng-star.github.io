@@ -181,6 +181,8 @@ interface State {
   postedDoc?: number;
   /** items that moved in SAP during the trial: kept out of the update by the app (Izik 19.12) */
   moved?: string[];
+  /** items left for Maly by hand (serial with a variance, or SAP qty in the document differs from the snapshot) */
+  handLeft?: string[];
 }
 const saveState = (s: State) => {
   mkdirSync('logs', { recursive: true });
@@ -713,6 +715,18 @@ async function stageSap() {
   const before = await stockNow(st);
 
   section(`step 1: counting document in ${LIVE ? TEST_DB : 'mock SAP'} (Maly)`);
+  const cur = (await moti.get(`/api/rounds/${st.roundId}`)).body.round;
+  if (cur?.sapPostedAt) {
+    console.log(`INFO  this trial is already posted in SAP (posting ${cur.sapPostingNum}) - nothing sent again`);
+    await verifyStock(st);
+    return finish();
+  }
+  if (cur?.sapDocNum && cur.sapDocNum === st.sentDoc) {
+    // resume: the counting document of this trial already exists in SAP (an earlier run stopped at the posting)
+    console.log(`INFO  resume: counting document ${cur.sapDocNum} of this trial is already in SAP - not created again`);
+    const again = await maly.post(`/api/rounds/${st.roundId}/send-to-sap`);
+    check('sending again is refused (no second document)', again.status === 409, why(again));
+  } else {
   // double click: two requests at once must create ONE document
   const sends = await Promise.all([maly.post(`/api/rounds/${st.roundId}/send-to-sap`), maly.post(`/api/rounds/${st.roundId}/send-to-sap`)]);
   const sent = sends.find(ok200) ?? sends[0]!;
@@ -730,16 +744,25 @@ async function stageSap() {
   check('a round already in SAP cannot be reopened', reopen.status === 409, why(reopen));
   const mid = await stockNow(st);
   check('the counting document alone did not change SAP stock', st.items.every((i) => mid.get(i.code) === before.get(i.code)));
+  }
 
   section('posting preview (Maly)');
   const pv = await maly.get(`/api/rounds/${st.roundId}/posting-preview`);
   check('posting preview reads the document back from SAP', ok200(pv) && pv.body.open === true, why(pv));
-  const byCode = new Map<string, any>((pv.body.post ?? []).map((l: any) => [l.itemCode, l]));
+  const allLines: any[] = [...(pv.body.post ?? []), ...(pv.body.mismatch ?? []), ...(pv.body.manual ?? []), ...(pv.body.moved ?? [])];
+  const byCode = new Map<string, any>(allLines.map((l: any) => [l.itemCode, l]));
+  const mm: any[] = pv.body.mismatch ?? [];
+  check(
+    'lines where SAP\'s quantity differs from the snapshot are kept out of the automatic update',
+    mm.every((l) => l.inWhsQty !== l.snapshotQty) && !(pv.body.post ?? []).some((l: any) => l.inWhsQty !== l.snapshotQty),
+    mm.slice(0, 5).map((l) => `${l.itemCode}: snapshot ${l.snapshotQty} SAP ${l.inWhsQty}`).join('; '),
+  );
   const wrong = st.items.filter((i) => i.exp !== null && byCode.get(i.code)?.countedQty !== i.exp);
   check('every line in SAP has the approved quantity', wrong.length === 0, wrong.map((w) => `${w.code}: SAP ${byCode.get(w.code)?.countedQty} expected ${w.exp}`).join('; '));
   const leaked = st.items.filter((i) => i.exp === null && byCode.has(i.code));
   check('uncounted items are not in the SAP document', leaked.length === 0, leaked.map((l) => l.code).join(','));
-  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}, moved in SAP ${pv.body.moved?.length ?? 0}`);
+  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}, SAP qty differs from snapshot ${mm.length}, moved in SAP ${pv.body.moved?.length ?? 0}, posted automatically ${pv.body.post?.length ?? 0}`);
+  for (const l of mm.slice(0, 15)) console.log(`      ${l.itemCode}: snapshot ${l.snapshotQty}, SAP in document ${l.inWhsQty}, counted ${l.countedQty}`);
   if (failed > 0) {
     console.log('STOP  a check failed above: the stock posting is NOT done. The counting document stays open in SAP (it changes no stock).');
     return finish();
@@ -761,6 +784,7 @@ async function stageSap() {
   st.postedDoc = posted.body.docNum;
   const rd = await moti.get(`/api/rounds/${st.roundId}`);
   st.moved = (rd.body.round?.sapMovedLines ?? []).map((m: any) => m.itemCode);
+  st.handLeft = (rd.body.round?.sapManualLines ?? []).map((m: any) => m.itemCode);
   saveState(st);
   console.log(`INFO  posting document ${posted.body.docNum} (DocEntry ${posted.body.docEntry}), ${posted.body.lines} lines`);
   const postedTwice = await maly.post(`/api/rounds/${st.roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
@@ -801,10 +825,15 @@ async function verifyStock(st: State, before?: Map<string, number>) {
       console.log(`INFO  ${i.code} moved in SAP during the trial: not updated automatically (by design), not compared`);
       continue;
     }
-    const want = i.exp ?? (before?.get(i.code) ?? i.q);
+    const handLeft = (st.handLeft ?? []).includes(i.code);
+    if (handLeft && !before) {
+      console.log(`INFO  ${i.code} left for Maly by hand: not compared`);
+      continue;
+    }
+    const want = handLeft ? before!.get(i.code) : (i.exp ?? (before?.get(i.code) ?? i.q));
     if (now.get(i.code) !== want) bad.push(`${i.code}: SAP ${now.get(i.code)} expected ${want} (${i.plan})`);
   }
-  check(`SAP stock equals the approved counts for all ${st.items.length} items (uncounted unchanged)`, bad.length === 0, bad.join('; '));
+  check(`SAP stock equals the approved counts for all ${st.items.length} items (uncounted and left-by-hand unchanged)`, bad.length === 0, bad.join('; '));
   for (const b of bad) console.log(`      ${b}`);
 }
 

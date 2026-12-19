@@ -48,6 +48,11 @@ export interface ManualLine {
   countedQty: number;
   inWhsQty: number;
   variance: number;
+  /** 'serial' (default, older rows) = serial/batch item with a variance; 'mismatch' = SAP's in-warehouse qty in the
+   * counting document differs from the frozen snapshot the count was approved against */
+  reason?: 'serial' | 'mismatch';
+  /** the frozen snapshot qty, for 'mismatch' */
+  snapshotQty?: number;
 }
 
 export interface Zone {
@@ -721,20 +726,30 @@ export class RoundService {
     }
     const moved = await this.movedKeys(round);
     const isMoved = (l: (typeof doc.lines)[number]) => moved.has(`${l.warehouse}|${l.itemCode}`);
-    const post = doc.lines.filter((l) => !(l.managed && l.variance !== 0) && !isMoved(l));
-    const manual = doc.lines.filter((l) => l.managed && l.variance !== 0 && !isMoved(l));
+    // TEST_OIG 19.12: SAP computes the counting line's in-warehouse qty itself (from its stock journal). Where that
+    // differs from the frozen snapshot the managers approved against, SAP would post a variance nobody saw (e.g.
+    // snapshot 19, counted 19, SAP says 3 -> +16). Such lines are never posted automatically.
+    const snap = this.db.prepare('SELECT item_name, sap_qty FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?');
+    const snapOf = (l: (typeof doc.lines)[number]) =>
+      snap.get(roundId, l.warehouse, l.itemCode) as { item_name: string; sap_qty: number } | undefined;
+    const isMismatch = (l: (typeof doc.lines)[number]) => Math.abs(l.inWhsQty - (snapOf(l)?.sap_qty ?? 0)) > 1e-6;
     const movedNow = doc.lines.filter(isMoved);
-    const name = this.db.prepare('SELECT item_name FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?');
-    const withName = (l: (typeof doc.lines)[number]) => ({
-      ...l,
-      itemName: (name.get(roundId, l.warehouse, l.itemCode) as { item_name: string } | undefined)?.item_name ?? '',
-    });
+    const mismatch = doc.lines.filter((l) => !isMoved(l) && isMismatch(l));
+    const rest = doc.lines.filter((l) => !isMoved(l) && !isMismatch(l));
+    const post = rest.filter((l) => !(l.managed && l.variance !== 0));
+    const manual = rest.filter((l) => l.managed && l.variance !== 0);
+    const withName = (l: (typeof doc.lines)[number]) => {
+      const s = snapOf(l);
+      return { ...l, itemName: s?.item_name ?? '', snapshotQty: s?.sap_qty ?? 0 };
+    };
     return {
       enabled: this.postingEnabled,
       docNum: doc.docNum,
       open: doc.open,
       post: post.map(withName),
       manual: manual.map(withName),
+      /** SAP's in-warehouse qty differs from the frozen snapshot: not posted automatically */
+      mismatch: mismatch.map(withName),
       /** lines of the document whose item moved in SAP after the snapshot: not posted automatically */
       moved: movedNow.map(withName),
       unitsUp: post.filter((l) => l.variance > 0).reduce((t, l) => t + l.variance, 0),
@@ -765,7 +780,7 @@ export class RoundService {
       const preview = await this.postingPreview(actor, roundId);
       if (!preview.open) throw new AppError('CONFLICT', `מסמך הספירה ${preview.docNum} כבר סגור ב-SAP`);
       if (preview.post.length === 0) {
-        throw new AppError('VALIDATION', 'אין שורות שאפשר לעדכן אוטומטית. את הפריטים עם מס"ד או שזזו ב-SAP יש לעדכן ידנית.');
+        throw new AppError('VALIDATION', 'אין שורות שאפשר לעדכן אוטומטית. את הפריטים עם מס"ד, שזזו ב-SAP או שהכמות שלהם ב-SAP שונה מהצילום יש לעדכן ידנית.');
       }
       let doc;
       try {
@@ -785,13 +800,25 @@ export class RoundService {
           String(e),
         );
       }
-      const manual: ManualLine[] = preview.manual.map(({ itemCode, warehouse, countedQty, inWhsQty, variance }) => ({
-        itemCode,
-        warehouse,
-        countedQty,
-        inWhsQty,
-        variance,
-      }));
+      const manual: ManualLine[] = [
+        ...preview.manual.map(({ itemCode, warehouse, countedQty, inWhsQty, variance }) => ({
+          itemCode,
+          warehouse,
+          countedQty,
+          inWhsQty,
+          variance,
+          reason: 'serial' as const,
+        })),
+        ...preview.mismatch.map(({ itemCode, warehouse, countedQty, inWhsQty, variance, snapshotQty }) => ({
+          itemCode,
+          warehouse,
+          countedQty,
+          inWhsQty,
+          variance,
+          reason: 'mismatch' as const,
+          snapshotQty,
+        })),
+      ];
       const movedAtPost: MovedLine[] = preview.moved
         .filter((l) => !round.sapMovedLines.some((m) => m.itemCode === l.itemCode && m.warehouse === l.warehouse))
         .map((l) => ({ itemCode: l.itemCode, warehouse: l.warehouse, itemName: l.itemName, countedQty: l.countedQty, sapQty: l.inWhsQty, stage: 'post' }));

@@ -166,6 +166,35 @@ describe('closing and stock movements', () => {
   });
 });
 
+describe('SAP quantity in the counting document differs from the snapshot (TEST_OIG 19.12)', () => {
+  it('such a line is never posted automatically; it is kept for Maly with both quantities', async () => {
+    await count(k1, '1111', 30);
+    await count(k1, 'OIG-1000', 5);
+    await closeRound();
+    const snap1111 = sap.rows.find((r) => r.itemCode === '1111' && r.warehouse === '151')!.onHand;
+    sap.journalQty.set('151|1111', snap1111 - 16); // SAP says less is on hand than the frozen stock: a phantom +16
+    expect((await maly('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    const pv = (await maly('GET', `/api/rounds/${roundId}/posting-preview`)).body;
+    expect(pv.mismatch).toMatchObject([{ itemCode: '1111', inWhsQty: snap1111 - 16, snapshotQty: snap1111, countedQty: 30 }]);
+    expect(pv.post.map((l: { itemCode: string }) => l.itemCode)).toEqual(['OIG-1000']);
+    const posted = await maly('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+    expect(sap.postings[0]!.lines.map((l) => l.itemCode)).toEqual(['OIG-1000']);
+    const round = (await admin('GET', `/api/rounds/${roundId}`)).body.round;
+    expect(round.sapManualLines).toMatchObject([{ itemCode: '1111', reason: 'mismatch', snapshotQty: snap1111 }]);
+  });
+
+  it('when every line differs, nothing is posted', async () => {
+    await count(k1, '1111', 30);
+    await closeRound();
+    sap.journalQty.set('151|1111', 1);
+    expect((await maly('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    const posted = await maly('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
+    expect(posted.status).toBe(400);
+    expect(sap.postings).toHaveLength(0);
+  });
+});
+
 describe('recounts and approvals', () => {
   it('a recount can be asked only in review', async () => {
     await count(k1, '1111', 3);

@@ -74,6 +74,8 @@ const schema = z.object({
   SL_COMPANY_DB: z.string().optional(),
   SL_USER: z.string().optional(),
   SL_PASSWORD: z.string().optional(),
+  /** Inventory Posting price source (SL enum name). Empty = the one used by the company's latest stock posting. */
+  SL_POSTING_PRICE_SOURCE: z.string().optional(),
   SL_TLS_VERIFY: z
     .string()
     .optional()

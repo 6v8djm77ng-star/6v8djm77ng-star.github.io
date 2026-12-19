@@ -76,7 +76,16 @@ export interface Round {
   sapPostingNum: number | null;
   sapPostedAt: string | null;
   sapPostedBy: string | null;
-  sapManualLines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; variance: number }[];
+  sapManualLines: {
+    itemCode: string;
+    warehouse: string;
+    countedQty: number;
+    inWhsQty: number;
+    variance: number;
+    /** 'mismatch' = SAP's qty in the counting document differed from the frozen snapshot; otherwise a serial item */
+    reason?: 'serial' | 'mismatch';
+    snapshotQty?: number;
+  }[];
   /** counted items that moved in SAP after the snapshot: not updated automatically */
   sapMovedLines: { itemCode: string; warehouse: string; itemName: string; countedQty: number; sapQty: number; stage: 'send' | 'post' }[];
 }

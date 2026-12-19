@@ -110,7 +110,7 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(r.body).toMatchObject({ lines: 1, manual: 1 });
     expect(sap.postings[0]!.lines.map((l) => l.itemCode)).toEqual(['022206']);
     const round = (await call('GET', `/api/rounds/${roundId}`)).body.round;
-    expect(round.sapManualLines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1, inWhsQty: 2, variance: -1 }]);
+    expect(round.sapManualLines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1, inWhsQty: 2, variance: -1, reason: 'serial' }]);
   });
 
   it('manager sees expected serials per item; the serial report lists missing, extra and found', async () => {
