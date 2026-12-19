@@ -114,8 +114,10 @@ if ($Step -eq 'copy') {
   Invoke-Local 'postgres' 'postgres' 'drop database if exists crm with (force); create database crm owner crm_app;'
   $t1 = Get-Date
   $env:PGPASSWORD = Read-Secret 'crm_app'
+  # PS 5.1 turns redirected native stderr into errors; pg_restore warnings must not abort the script.
+  $ErrorActionPreference = 'Continue'
   & "$Bin\pg_restore.exe" --no-owner --no-acl -j 4 -h 127.0.0.1 -p $Port -U crm_app -d crm $f 2>&1 | ForEach-Object { "  restore: $_" }
-  $rc = $LASTEXITCODE; Remove-Item Env:PGPASSWORD
+  $rc = $LASTEXITCODE; $ErrorActionPreference = 'Stop'; Remove-Item Env:PGPASSWORD
   'restore exit code {0} in {1:N0}s' -f $rc, ((Get-Date) - $t1).TotalSeconds
 
   $loc = @{}; Invoke-Local 'crm_app' 'crm' $CountSql | ForEach-Object { $a = $_ -split '\|'; $loc[$a[0]] = [long]$a[1] }
