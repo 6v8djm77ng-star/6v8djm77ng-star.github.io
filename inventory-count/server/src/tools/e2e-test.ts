@@ -312,11 +312,22 @@ async function stageCount() {
                 FROM OITW W WITH (NOLOCK) JOIN OITM I WITH (NOLOCK) ON I.ItemCode=W.ItemCode
                 WHERE W.WhsCode=@w AND W.OnHand > 0`);
       const okSet = new Set<string>();
+      const serialCodes: string[] = [];
       for (const x of r.recordset) {
-        if (x.ManSerNum === 'Y' && !serialItem) serialItem = x.ItemCode;
+        if (x.ManSerNum === 'Y') serialCodes.push(String(x.ItemCode));
         if (x.ManSerNum === 'N' && x.ManBtchNum === 'N' && x.frozenFor !== 'Y' && x.validFor !== 'N' && x.InOpenCount === 0) okSet.add(x.ItemCode);
       }
       candidates = candidates.filter((i) => okSet.has(i.itemCode));
+      // 19.12 on TEST_OIG: an item can be serial-managed in SAP with NO serial in stock in this warehouse (e.g. serial
+      // "on release only"). The app then counts it by quantity and leaves its posting to Maly (manual line) - so the
+      // "no serial refused" test needs an item whose serials the app actually holds.
+      let byQty = 0;
+      for (const code of serialCodes.slice(0, 60)) {
+        const l = await moti.get(`/api/rounds/${roundId}/lookup?code=${encodeURIComponent(code)}&warehouse=${encodeURIComponent(warehouse)}`);
+        if (l.body.item?.serialManaged) serialItem ??= code;
+        else byQty++;
+      }
+      console.log(`INFO  ${serialCodes.length} serial-managed items in stock in ${warehouse}; ${byQty} of the first ${Math.min(60, serialCodes.length)} have no serial in stock (counted by quantity, posted by Maly by hand)`);
     } finally {
       await pool.close();
     }
