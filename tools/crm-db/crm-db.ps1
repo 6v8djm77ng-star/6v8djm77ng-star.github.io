@@ -55,10 +55,24 @@ if ($Step -eq 'install') {
 
   New-Item -ItemType Directory -Force $Root, $Sec, $Work | Out-Null; Lock-Dir $Sec; Lock-Dir $Work
   $zip = "$Work\pg17.zip"
-  'downloading (~300 MB)...'; Invoke-WebRequest $url -OutFile $zip -UseBasicParsing
-  Expand-Archive $zip -DestinationPath $Root -Force; Remove-Item $zip
+  if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 250MB) { 'downloading (~370 MB)...'; Invoke-WebRequest $url -OutFile $zip -UseBasicParsing }
+  else { 'zip already downloaded - reusing' }
+  # Extract only the server/client parts. pgAdmin 4 has paths over 260 chars that break Expand-Archive.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $z = [IO.Compression.ZipFile]::OpenRead($zip); $n = 0
+  try {
+    foreach ($e in $z.Entries) {
+      if ($e.FullName -notmatch '^pgsql/(bin|lib|share)/' -or $e.FullName.EndsWith('/')) { continue }
+      $dest = Join-Path $Root ($e.FullName -replace '/', '\')
+      New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dest, $true); $n++
+    }
+  } finally { $z.Dispose() }
+  "extracted $n files"
+  foreach ($x in 'postgres','initdb','pg_ctl','psql','pg_dump','pg_restore') { if (-not (Test-Path "$Bin\$x.exe")) { throw "missing $x.exe after extract" } }
+  Remove-Item $zip
   & "$Bin\postgres.exe" --version
-  [IO.File]::WriteAllText("$Sec\postgres.pw", (New-Secret)); [IO.File]::WriteAllText("$Sec\crm_app.pw", (New-Secret))
+  foreach ($s in 'postgres','crm_app') { if (-not (Test-Path "$Sec\$s.pw")) { [IO.File]::WriteAllText("$Sec\$s.pw", (New-Secret)) } }
   & "$Bin\initdb.exe" -D $Data -U postgres --pwfile="$Sec\postgres.pw" -A scram-sha-256 -E UTF8 --locale=C | Out-Null
   if ($LASTEXITCODE) { throw 'initdb failed' }
   Add-Content "$Data\postgresql.conf" "`r`nlisten_addresses = '127.0.0.1'`r`nport = $Port`r`n" -Encoding ascii
