@@ -23,7 +23,7 @@ if (-not (Test-Path $Tmp)) { throw 'temp password file missing - run "-Step offs
 $sec = ConvertTo-SecureString ((Get-Content $Tmp -Raw).Trim()) -AsPlainText -Force
 try {
   if (Get-LocalUser $User -ErrorAction SilentlyContinue) { Set-LocalUser $User -Password $sec }
-  else { New-LocalUser -Name $User -Password $sec -PasswordNeverExpires -UserMayNotChangePassword -Description 'Writes CRM DB backups from SERVER2025 to D:\Backups\CRM-DB only' | Out-Null }
+  else { New-LocalUser -Name $User -Password $sec -PasswordNeverExpires -UserMayNotChangePassword -Description 'CRM DB backup copy from SERVER2025' | Out-Null }
 } finally { Remove-Item $Tmp -Force }
 'temp password file deleted'
 New-Item -ItemType Directory -Force $Dir | Out-Null
