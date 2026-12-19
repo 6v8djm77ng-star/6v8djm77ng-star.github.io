@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppBar, Box, Button, Container, Stack, Toolbar, Typography } from '@mui/material';
+import { AppBar, Box, Button, Container, IconButton, Stack, Toolbar, Typography } from '@mui/material';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
+import KeyRounded from '@mui/icons-material/KeyRounded';
 import { useQueryClient } from '@tanstack/react-query';
 import { NavLink } from 'react-router-dom';
 import { api, type User } from '../api/client';
@@ -82,6 +83,15 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
           >
             {user.displayName}
           </Button>
+          {/* phones: the name is hidden, so a key icon opens "change my PIN" (screens review 19.12) */}
+          <IconButton
+            onClick={() => setPinOpen(true)}
+            aria-label="החלפת הקוד שלי"
+            title="החלפת הקוד שלי"
+            sx={{ display: { xs: 'inline-flex', md: 'none' }, color: tokens.inkMuted }}
+          >
+            <KeyRounded fontSize="small" />
+          </IconButton>
           <Button color="inherit" onClick={logout} startIcon={<LogoutRounded />} sx={{ color: tokens.inkMuted, minWidth: 0, whiteSpace: 'nowrap' }}>
             יציאה
           </Button>

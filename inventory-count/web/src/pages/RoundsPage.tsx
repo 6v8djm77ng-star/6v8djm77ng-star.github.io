@@ -68,7 +68,7 @@ export function RoundsPage() {
                     <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.warehouses.join(', ')}</TableCell>
                     <TableCell>
-                      <RoundStatusChip status={r.status} />
+                      <RoundStatusChip status={r.status} sapSentAt={r.sapSentAt} sapPostedAt={r.sapPostedAt} />
                     </TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{dateTime(r.snapshotAt)}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.createdBy}</TableCell>

@@ -29,7 +29,7 @@ import { api, ApiError, type ItemHistory } from '../../api/client';
 import { ComparisonChip, Field, ItemStateChip } from '../../components/ui';
 import { dateTime, num, signed, TYPE_HE } from '../../format';
 import { useLabelPrint } from '../../components/LabelPrint';
-import { useMeta } from '../../hooks';
+import { useMeta, useOncePerPress } from '../../hooks';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 
@@ -117,6 +117,7 @@ function ItemDetail({
   // "approve and next" (item 4): the next item is taken when the button is pressed, before the list refreshes
   const goNext = useRef<Target | null>(null);
 
+  const once = useOncePerPress();
   const recount = useMutation({
     mutationFn: () =>
       api.post<ItemHistory>(`/api/rounds/${id}/recounts`, {
@@ -145,7 +146,11 @@ function ItemDetail({
       goNext.current = null;
     },
   });
-  const canApprove = approveQty !== '' && !approve.isPending && (!zeroUncounted || zeroOk);
+  // the server's rule (red team 19.12): a quantity other than the count needs an explanation of 5+ characters
+  const countedQty = h.data?.summary?.recounted ?? h.data?.summary?.counted ?? null;
+  const needsNote = approveQty !== '' && countedQty !== null && Number(approveQty) !== countedQty;
+  const noteMissing = needsNote && approveNote.trim().length < 5;
+  const canApprove = approveQty !== '' && !approve.isPending && (!zeroUncounted || zeroOk) && !noteMissing;
   const doApprove = (andNext: boolean) => {
     goNext.current = andNext ? next : null;
     approve.mutate();
@@ -320,7 +325,7 @@ function ItemDetail({
                 </Stack>
                 {recount.error && <Alert severity="error">{recount.error instanceof ApiError ? recount.error.message : 'נכשל'}</Alert>}
                 <Box>
-                  <Button variant="outlined" onClick={() => recount.mutate()} disabled={recount.isPending}>
+                  <Button variant="outlined" onClick={() => once(recount.mutate)} disabled={recount.isPending}>
                     שליחה לספירה חוזרת
                   </Button>
                 </Box>
@@ -349,7 +354,16 @@ function ItemDetail({
                     inputProps={{ inputMode: 'numeric' }}
                     sx={{ maxWidth: { sm: 150 } }}
                   />
-                  <TextField size="small" label="הערה" value={approveNote} onChange={(e) => setApproveNote(e.target.value)} fullWidth />
+                  <TextField
+                    size="small"
+                    label={needsNote ? 'הסבר (חובה: הכמות שונה ממה שנספר)' : 'הערה'}
+                    required={needsNote}
+                    error={noteMissing && approveNote !== ''}
+                    helperText={needsNote ? `נספרו ${num(countedQty)}. הסבר של 5 תווים לפחות נשמר ביומן.` : undefined}
+                    value={approveNote}
+                    onChange={(e) => setApproveNote(e.target.value)}
+                    fullWidth
+                  />
                 </Stack>
                 {uncounted && approveQty === '' && (
                   <Typography variant="body2">הפריט לא נספר. כדי לאשר, הקלידו כמות.</Typography>

@@ -20,7 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, ApiError, type User } from '../../api/client';
 import { useWarehouseName } from '../../hooks';
-import { dateTime } from '../../format';
+import { dateTime, isolate } from '../../format';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
@@ -66,7 +66,7 @@ export function TeamTab({ data }: { data: RoundData }) {
                   {zones.map((z) => (
                     <Chip
                       key={z.id}
-                      label={`${z.name} · ${data.assignments.filter((a) => a.zoneId === z.id).length} סופרים`}
+                      label={`${isolate(z.name)} · ${data.assignments.filter((a) => a.zoneId === z.id).length} סופרים`}
                       variant="outlined"
                     />
                   ))}

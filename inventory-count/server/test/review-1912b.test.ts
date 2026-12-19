@@ -295,3 +295,38 @@ describe('users and login (second review)', () => {
     expect((await login('admin', '9999')).statusCode).toBe(200);
   });
 });
+
+describe("Moti's 17.12 items 2 and 3", () => {
+  it('in review a counter lists only the recounts he may do, with the manager note', async () => {
+    await count(k1, '1111', 10);
+    await count(k1, 'OIG-1000', 3);
+    await toReview();
+    await admin('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: '1111', assignedTo: ids.k1, note: 'בדוק מדף עליון' });
+    await admin('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: 'OIG-1007', assignedTo: ids.k2 });
+    await admin('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: 'OIG-1014' });
+    const mine = (await k1('GET', `/api/rounds/${roundId}/search?q=`)).body.items as { itemCode: string; recountNote?: string }[];
+    expect(mine.map((i) => i.itemCode).sort()).toEqual(['1111', 'OIG-1014']);
+    expect(mine.find((i) => i.itemCode === '1111')!.recountNote).toBe('בדוק מדף עליון');
+    // k2 disabled -> his recount becomes anyone's
+    await admin('PATCH', `/api/users/${ids.k2}`, { active: false });
+    const after = (await k1('GET', `/api/rounds/${roundId}/search?q=`)).body.items as { itemCode: string }[];
+    expect(after.map((i) => i.itemCode).sort()).toEqual(['1111', 'OIG-1007', 'OIG-1014']);
+    // a manager still sees the full list
+    const all = (await moti('GET', `/api/rounds/${roundId}/search?q=&warehouse=151`)).body.items as unknown[];
+    expect(all.length).toBeGreaterThan(3);
+  });
+
+  it('recount filters split "with the counter" from "back, waiting for approval"', async () => {
+    await count(k1, '1111', 10);
+    await toReview();
+    await admin('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: '1111' });
+    await admin('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: 'OIG-1007' });
+    await count(k1, '1111', 9);
+    const codes = async (f: string) =>
+      ((await admin('GET', `/api/rounds/${roundId}/items?filter=${f}`)).body.items as { itemCode: string }[]).map((i) => i.itemCode);
+    expect(await codes('recount_wait')).toEqual(['OIG-1007']);
+    expect(await codes('recount_back')).toEqual(['1111']);
+    await admin('POST', `/api/rounds/${roundId}/approvals`, { warehouse: '151', itemCode: '1111', qty: 9 });
+    expect(await codes('recount_back')).toEqual([]);
+  });
+});

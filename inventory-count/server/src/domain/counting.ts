@@ -17,6 +17,8 @@ export interface BlindItem {
   barcodes: string[];
   counted: boolean;
   recountRequested: boolean;
+  /** 17.12 (Moti, item 2): the manager's note on the open recount request - what to look for. */
+  recountNote?: string;
   /** Serial-managed (warehouse 3): counted one serial at a time, 1 unit each. */
   serialManaged: boolean;
   /** Set when the item was found by typing/scanning one of its serials. */
@@ -57,6 +59,7 @@ interface Ctx {
   warehouse: string;
   zoneId: number | null;
   role: 'manager' | 'counter';
+  userId: number;
 }
 
 export class CountingService {
@@ -131,13 +134,13 @@ export class CountingService {
       const a = this.rounds.assignmentFor(user.id);
       if (!a || a.roundId !== roundId) throw new AppError('FORBIDDEN', 'לא שובצת לסבב הזה. פנה למנהל הספירה.');
       if (warehouse && warehouse !== a.warehouse) throw new AppError('FORBIDDEN', 'שובצת למחסן אחר');
-      return { roundId, status: round.status, warehouse: a.warehouse, zoneId: a.zoneId, role: 'counter' };
+      return { roundId, status: round.status, warehouse: a.warehouse, zoneId: a.zoneId, role: 'counter', userId: user.id };
     }
     const wh = warehouse ?? round.warehouses[0]!;
     if (!round.warehouses.includes(wh)) throw new AppError('VALIDATION', 'המחסן לא שייך לסבב');
     const a = this.rounds.assignmentFor(user.id);
     const zoneId = a && a.roundId === roundId && a.warehouse === wh ? a.zoneId : null;
-    return { roundId, status: round.status, warehouse: wh, zoneId, role: user.role };
+    return { roundId, status: round.status, warehouse: wh, zoneId, role: user.role, userId: user.id };
   }
 
   /** Exact match by barcode or item code (scanner path). */
@@ -171,7 +174,24 @@ export class CountingService {
   search(ctx: Ctx, query: string, limit = 40): BlindItem[] {
     const q = query.trim();
     let rows: SnapRow[];
-    if (!q) {
+    if (!q && ctx.role === 'counter' && ctx.status === 'review') {
+      // 17.12 (Moti, item 2): in review a counter's list is only the recounts he may do - his own, unassigned ones,
+      // and ones whose assignee was disabled. Items with stock but no request are not his job any more.
+      rows = this.db
+        .prepare(
+          `SELECT s.* FROM snapshot_items s
+           JOIN recount_requests r ON r.round_id=s.round_id AND r.warehouse=s.warehouse AND r.item_code=s.item_code
+                                  AND r.status='open'
+           LEFT JOIN users au ON au.id=r.assigned_to
+           WHERE s.round_id=? AND s.warehouse=? AND (r.assigned_to IS NULL OR r.assigned_to=? OR au.active=0)
+           GROUP BY s.warehouse, s.item_code
+           ORDER BY EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=s.round_id AND c.warehouse=s.warehouse
+                              AND c.item_code=s.item_code AND c.status='saved' AND c.type='recount'),
+                    s.item_name
+           LIMIT ?`,
+        )
+        .all(ctx.roundId, ctx.warehouse, ctx.userId, limit) as SnapRow[];
+    } else if (!q) {
       rows = this.db
         .prepare(
           `SELECT s.* FROM snapshot_items s
@@ -293,7 +313,10 @@ export class CountingService {
       itemName: r.item_name,
       barcodes: r.barcodes ? r.barcodes.split(' ') : [],
       counted,
-      recountRequested: !!this.openRecount(ctx.roundId, r.warehouse, r.item_code),
+      ...(() => {
+        const rr = this.openRecount(ctx.roundId, r.warehouse, r.item_code);
+        return { recountRequested: !!rr, ...(rr?.note ? { recountNote: rr.note } : {}) };
+      })(),
       serialManaged,
       ...(serialManaged
         ? {
@@ -319,9 +342,9 @@ export class CountingService {
   private openRecount(roundId: number, warehouse: string, itemCode: string) {
     return this.db
       .prepare(
-        "SELECT id, assigned_to FROM recount_requests WHERE round_id=? AND warehouse=? AND item_code=? AND status='open' ORDER BY id DESC LIMIT 1",
+        "SELECT id, assigned_to, note FROM recount_requests WHERE round_id=? AND warehouse=? AND item_code=? AND status='open' ORDER BY id DESC LIMIT 1",
       )
-      .get(roundId, warehouse, itemCode) as { id: number; assigned_to: number | null } | undefined;
+      .get(roundId, warehouse, itemCode) as { id: number; assigned_to: number | null; note: string | null } | undefined;
   }
 
   /**

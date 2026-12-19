@@ -39,7 +39,8 @@ const FILTERS = [
   { v: 'not_counted', l: 'טרם נספרו' },
   { v: 'zero_found', l: 'אפס שנמצא' },
   { v: 'multi_zone', l: 'ביותר מאזור' },
-  { v: 'recount', l: 'ספירה חוזרת' },
+  { v: 'recount_wait', l: 'חוזרת – אצל הסופר' },
+  { v: 'recount_back', l: 'חוזרת – ממתין לאישור' },
   { v: 'approved', l: 'אושרו' },
   { v: 'notes', l: 'עם הערות' },
 ] as const;

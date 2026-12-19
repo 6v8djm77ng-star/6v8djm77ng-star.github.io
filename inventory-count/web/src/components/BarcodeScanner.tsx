@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Dialog, IconButton, Stack, Typography } from '@mui/material';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import FlashlightOnRounded from '@mui/icons-material/FlashlightOnRounded';
@@ -68,8 +68,28 @@ type CameraCaps = { torch?: boolean; focusMode?: string[] };
 type TorchTrack = MediaStreamTrack;
 
 /** Full-screen live scanner (secure context only). Closes on the first reliable read. */
-export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClose: () => void; onResult: (code: string) => void }) {
+/**
+ * `continuous` (17.12, Moti item 7): the camera stays open and every new code is passed on; the same code again within
+ * REPEAT_MS is ignored (the frame keeps seeing the label it just read). `status` is shown over the picture.
+ */
+const REPEAT_MS = 3000;
+export function LiveScanner({
+  open,
+  onClose,
+  onResult,
+  continuous = false,
+  status,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onResult: (code: string) => void;
+  continuous?: boolean;
+  status?: ReactNode;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  // The latest callback, without restarting the camera when the parent re-renders (continuous mode re-renders per code).
+  const onResultRef = useRef(onResult);
+  onResultRef.current = onResult;
   const trackRef = useRef<TorchTrack | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [torchAvailable, setTorchAvailable] = useState(false);
@@ -85,11 +105,20 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
     setTorchAvailable(false);
     setTorchOn(false);
 
+    const seen = new Map<string, number>();
     const finish = (code: string) => {
       if (done) return;
-      done = true;
+      const c = code.trim();
+      if (continuous) {
+        const now = Date.now();
+        const at = seen.get(c);
+        seen.set(c, now);
+        if (at !== undefined && now - at < REPEAT_MS) return;
+      } else {
+        done = true;
+      }
       navigator.vibrate?.(60);
-      onResult(code.trim());
+      onResultRef.current(c);
     };
 
     (async () => {
@@ -116,7 +145,8 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
               if (video.readyState >= 2) {
                 const codes = await native.detect(video);
                 const hit = codes.find((c) => c.rawValue?.trim());
-                if (hit) return finish(hit.rawValue);
+                if (hit) finish(hit.rawValue);
+                if (done) return;
               }
             } catch {
               /* a frame that could not be read: keep scanning */
@@ -135,8 +165,10 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
           if (!result || done) return;
           const text = result.getText().trim();
           const is2D = /QR_CODE|DATA_MATRIX/.test(String(result.getBarcodeFormat?.() ?? ''));
-          if (is2D || text === last) finish(text);
-          else last = text;
+          if (is2D || text === last) {
+            finish(text);
+            last = '';
+          } else last = text;
         });
       } catch (e) {
         const name = (e as { name?: string }).name;
@@ -155,7 +187,7 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
       stream?.getTracks().forEach((t) => t.stop());
       trackRef.current = null;
     };
-  }, [open, onResult]);
+  }, [open, continuous]);
 
   const toggleTorch = async () => {
     const next = !torchOn;
@@ -198,6 +230,11 @@ export function LiveScanner({ open, onClose, onResult }: { open: boolean; onClos
             <CloseRounded />
           </IconButton>
         </Stack>
+        {status && !error && (
+          <Box sx={{ position: 'absolute', bottom: 24, insetInline: 16 }} role="status" aria-live="polite">
+            {status}
+          </Box>
+        )}
         {error && (
           <Stack spacing={1.5} sx={{ position: 'absolute', bottom: 24, insetInline: 16 }}>
             <Alert severity="error">{error}</Alert>

@@ -16,7 +16,7 @@ import { CloseTab } from './round/CloseTab';
 import { ExportButton } from './RoundsPage';
 import { ReviewClosePanel } from './round/ReviewClosePanel';
 import { FinishCountDialog } from './round/FinishCountDialog';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export interface RoundData {
   round: Round;
@@ -44,7 +44,11 @@ export function RoundPage() {
   });
   const status = useMutation({
     mutationFn: (s: RoundStatus) => api.post<{ round: Round }>(`/api/rounds/${id}/status`, { status: s }),
-    onError: () => setConfirmFinish(false),
+    onError: () => {
+      setConfirmFinish(false);
+      // another manager may have moved the round meanwhile: show its real state at once (screens review 19.12)
+      void qc.invalidateQueries({ queryKey: ['round', id] });
+    },
     onSuccess: () => {
       setConfirmFinish(false);
       void qc.invalidateQueries({ queryKey: ['round', id] });
@@ -52,6 +56,10 @@ export function RoundPage() {
       void qc.invalidateQueries({ queryKey: ['rounds'] });
     },
   });
+  // a failed button press is about the state it was pressed in; once the round moved on, the message goes
+  const shownStatus = q.data?.round.status;
+  const resetStatus = status.reset;
+  useEffect(() => resetStatus(), [shownStatus, resetStatus]);
 
   if (q.isLoading) return <Skeleton variant="rounded" height={160} />;
   if (q.error || !q.data) return <Alert severity="error">{q.error instanceof ApiError ? q.error.message : 'הסבב לא נמצא'}</Alert>;
@@ -65,7 +73,7 @@ export function RoundPage() {
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="h1">{round.name}</Typography>
-            <RoundStatusChip status={round.status} />
+            <RoundStatusChip status={round.status} sapSentAt={round.sapSentAt} sapPostedAt={round.sapPostedAt} />
           </Stack>
           <Typography variant="body2" sx={{ mt: 0.5 }}>
             סבב #{round.id} · מחסנים {round.warehouses.join(', ')} · צילום מצב SAP {dateTime(round.snapshotAt)} · נפתח ע״י {round.createdBy}

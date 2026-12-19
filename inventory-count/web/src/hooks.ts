@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type Health, type Meta, type User } from './api/client';
 
@@ -55,4 +55,17 @@ export function useDebounced<T>(value: T, ms = 250) {
     return () => window.clearTimeout(t);
   }, [value, ms]);
   return v;
+}
+
+/**
+ * One request per press, even on a fast double click: `disabled={isPending}` takes effect only after React
+ * re-renders, and the second click got through before that (screens review 19.12).
+ */
+export function useOncePerPress() {
+  const busy = useRef(false);
+  return useCallback(<T,>(mutate: (vars: undefined, opts: { onSettled: () => void }) => T) => {
+    if (busy.current) return;
+    busy.current = true;
+    mutate(undefined, { onSettled: () => (busy.current = false) });
+  }, []);
 }

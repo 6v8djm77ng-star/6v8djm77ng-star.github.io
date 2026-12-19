@@ -59,7 +59,8 @@ export function OverviewTab({ data }: { data: RoundData }) {
             <TodoRow label="פריטים שטרם נספרו" value={totals.notCounted} onClick={() => go('not_counted')} />
             <TodoRow label="יתרת SAP אפס, נמצאה כמות" value={totals.zeroFound} onClick={() => go('zero_found')} tone={totals.zeroFound ? 'warn' : 'ok'} />
             <TodoRow label="מק״טים שנספרו ביותר מאזור אחד" value={totals.multiZone} onClick={() => go('multi_zone')} />
-            <TodoRow label="ספירות חוזרות פתוחות" value={totals.openRecounts} onClick={() => go('recount')} />
+            <TodoRow label="ספירה חוזרת – אצל הסופר" value={totals.recountsWaiting} onClick={() => go('recount_wait')} />
+            <TodoRow label="ספירה חוזרת – חזרה, ממתינה לאישור" value={totals.recountsBack} onClick={() => go('recount_back')} />
             <TodoRow
               label="פריטים חריגים ממתינים לבדיקה"
               value={totals.exceptionsPending}

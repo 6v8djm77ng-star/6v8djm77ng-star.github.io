@@ -22,7 +22,7 @@ import { dateTime, num, signed } from '../../format';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
-import { useMe, useMeta } from '../../hooks';
+import { useMe, useMeta, useOncePerPress } from '../../hooks';
 
 export function CloseTab({ data }: { data: RoundData }) {
   const { round } = data;
@@ -40,12 +40,15 @@ export function CloseTab({ data }: { data: RoundData }) {
 function FreezeAndClose({ round }: { round: Round }) {
   const qc = useQueryClient();
   const [ack, setAck] = useState(false);
+  // the same sign-off as the panel at the top (screens review 19.12: this button skipped it)
+  const [reviewed, setReviewed] = useState(false);
   const [note, setNote] = useState('');
   const check = useQuery({
     queryKey: ['freeze', round.id],
     queryFn: () => api.get<FreezeCheck>(`/api/rounds/${round.id}/freeze-check`),
     enabled: false,
   });
+  const once = useOncePerPress();
   const close = useMutation({
     mutationFn: () =>
       api.post<{ round: Round }>(`/api/rounds/${round.id}/close`, { confirmed: true, acknowledgeMovements: ack, note: note || undefined }),
@@ -55,6 +58,7 @@ function FreezeAndClose({ round }: { round: Round }) {
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === 'FREEZE_VIOLATION') qc.setQueryData(['freeze', round.id], e.details as FreezeCheck);
+      else void qc.invalidateQueries({ queryKey: ['round', round.id] });
     },
   });
   const reopen = useMutation({
@@ -135,11 +139,15 @@ function FreezeAndClose({ round }: { round: Round }) {
             {close.error && !(close.error instanceof ApiError && close.error.code === 'FREEZE_VIOLATION') && (
               <Alert severity="error">{close.error instanceof ApiError ? close.error.message : 'הסגירה נכשלה'}</Alert>
             )}
+            <FormControlLabel
+              control={<Checkbox checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />}
+              label="בדקתי את ההפרשים ואני מאשר לסגור את הסבב לבדיקה"
+            />
             <Box>
               <Button
                 variant="contained"
-                onClick={() => close.mutate()}
-                disabled={close.isPending || (fc && !fc.clean && (!ack || !note.trim())) || false}
+                onClick={() => once(close.mutate)}
+                disabled={!reviewed || close.isPending || (fc && !fc.clean && (!ack || !note.trim())) || false}
               >
                 {close.isPending ? 'סוגר…' : 'סגירת הסבב'}
               </Button>
@@ -204,6 +212,7 @@ function SapTransfer({ round }: { round: Round }) {
     queryFn: () => api.get<{ lines: number; uncountedWithStock: number; negative: number; diffs: number }>(`/api/rounds/${round.id}/sap-preview`),
     enabled: round.status === 'closed' && !round.sapSentAt,
   });
+  const once = useOncePerPress();
   const send = useMutation({
     mutationFn: () => api.post<{ docEntry: number; docNum: number; lines: number }>(`/api/rounds/${round.id}/send-to-sap`),
     onSuccess: refresh,
@@ -264,7 +273,7 @@ function SapTransfer({ round }: { round: Round }) {
             <Box>
               <Button
                 variant="contained"
-                onClick={() => send.mutate()}
+                onClick={() => once(send.mutate)}
                 disabled={!confirm || send.isPending || !preview.data || preview.data.negative > 0 || preview.data.lines === 0}
               >
                 {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
@@ -330,7 +339,7 @@ function SapTransfer({ round }: { round: Round }) {
                   <Button
                     variant="contained"
                     color="error"
-                    onClick={() => post.mutate()}
+                    onClick={() => once(post.mutate)}
                     disabled={!finalChecked || finalText.trim() !== 'עדכון מלאי' || post.isPending || !p.open || p.post.length === 0}
                   >
                     {post.isPending ? 'מעדכן מלאי ב-SAP…' : 'עדכון מלאי ב-SAP'}

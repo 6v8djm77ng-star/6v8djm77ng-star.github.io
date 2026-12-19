@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Alert,
   Box,
@@ -16,6 +16,8 @@ import {
   Typography,
 } from '@mui/material';
 import QrCodeScannerRounded from '@mui/icons-material/QrCodeScannerRounded';
+import HistoryRounded from '@mui/icons-material/HistoryRounded';
+import DoneAllRounded from '@mui/icons-material/DoneAllRounded';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import AddRounded from '@mui/icons-material/AddRounded';
 import RemoveRounded from '@mui/icons-material/RemoveRounded';
@@ -43,6 +45,7 @@ import {
 import { ComparisonChip, EmptyState } from '../components/ui';
 import { num, signed, time, TYPE_HE } from '../format';
 import { useDebounced, useOnline, useWarehouseName } from '../hooks';
+import { dismissOutbox, enqueueCount, useOutbox } from '../outbox';
 import { tokens } from '../theme/theme';
 import { uuid } from '../uuid';
 import { compressPhoto } from '../photo';
@@ -157,7 +160,7 @@ function FinishPanel({ roundId, finishedAt }: { roundId: number; finishedAt: str
     );
   }
   return (
-    <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
+    <Paper id="finish-panel" variant="outlined" sx={{ p: 2, borderRadius: 3, scrollMarginTop: 72 }}>
       {!confirm ? (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
           <Typography variant="body2" sx={{ flex: 1 }}>
@@ -229,6 +232,18 @@ function CountWorkspace({
   useEffect(() => {
     focusScan();
   }, []);
+
+  const refreshAfterOutbox = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ['my-actions', ctx.roundId] });
+    void qc.invalidateQueries({ queryKey: ['my-assignment'] });
+    void qc.invalidateQueries({ queryKey: ['search', ctx.roundId] });
+  }, [qc, ctx.roundId]);
+  const outbox = useOutbox(user.id, ctx.roundId, online, refreshAfterOutbox);
+  const afterQueued = () => {
+    setPanel({ kind: 'idle' });
+    setQuery('');
+    focusScan();
+  };
 
   const select = (item: BlindItem) => {
     setPanel({ kind: 'item', item });
@@ -349,6 +364,26 @@ function CountWorkspace({
           <Alert severity="info">הסבב בבקרה. אפשר לספור רק פריטים שהמנהל סימן לספירה חוזרת.</Alert>
         )}
         {blocked && <Alert severity="warning">{blocked}</Alert>}
+        {outbox.pending.length > 0 && (
+          <Alert
+            severity="info"
+            action={
+              online ? (
+                <Button color="inherit" size="small" onClick={() => void outbox.flush()}>
+                  שלח עכשיו
+                </Button>
+              ) : undefined
+            }
+          >
+            ממתין לשליחה ({num(outbox.pending.length)}): הספירות שמורות בטלפון ויישלחו לבד כשהחיבור יחזור. לא לסגור את הדפדפן
+            ולא להתנתק עד שזה נעלם.
+          </Alert>
+        )}
+        {outbox.failed.map((f) => (
+          <Alert key={f.id} severity="error" onClose={() => dismissOutbox(f.id)}>
+            לא נקלט: {f.label} – {f.error}
+          </Alert>
+        ))}
 
         {/* scan bar: always on top so a scanner can fire at any moment */}
         <Paper variant="outlined" component="form" onSubmit={onScan} sx={{ p: 1.5, borderRadius: 3 }}>
@@ -446,6 +481,10 @@ function CountWorkspace({
             onCancel={() => (setPanel({ kind: 'idle' }), focusScan())}
             // Straight back to scanning the next item; the result stays visible in a compact strip.
             onSaved={afterSave}
+            onQueue={(body, label) => {
+              enqueueCount({ id: String(body.id), userId: user.id, roundId: ctx.roundId, body, label });
+              afterQueued();
+            }}
           />
         )}
 
@@ -466,8 +505,15 @@ function CountWorkspace({
         )}
         {panel.kind === 'idle' && !notFound && (
           <ItemList
-            title={dq ? `תוצאות עבור "${dq}"` : 'פריטים במחסן'}
-            hint={dq ? undefined : 'פריטים עם יתרה ב-SAP. פריטים שטרם נספרו מופיעים ראשונים. פריטים ביתרה אפס – דרך סריקה או חיפוש.'}
+            title={dq ? `תוצאות עבור "${dq}"` : ctx.status === 'review' && user.role !== 'manager' ? 'ספירות חוזרות שלך' : 'פריטים במחסן'}
+            hint={
+              dq
+                ? undefined
+                : ctx.status === 'review' && user.role !== 'manager'
+                  ? 'רק הפריטים שהמנהל ביקש לספור שוב. פריטים שטרם ספרת מופיעים ראשונים.'
+                  : 'פריטים עם יתרה ב-SAP. פריטים שטרם נספרו מופיעים ראשונים. פריטים ביתרה אפס – דרך סריקה או חיפוש.'
+            }
+            emptyTitle={!dq && ctx.status === 'review' && user.role !== 'manager' ? 'אין לך ספירות חוזרות כרגע' : undefined}
             loading={list.isLoading}
             items={list.data ?? []}
             onPick={select}
@@ -482,7 +528,51 @@ function CountWorkspace({
       </Stack>
 
       <RecentActions ctx={ctx} user={user} />
+      <PhoneBar onCamera={blocked ? undefined : openCamera} showFinish={user.role !== 'manager'} />
     </Box>
+  );
+}
+
+/**
+ * 17.12 (Moti, item 8): on a phone the three things a counter needs are always under the thumb - the camera, his
+ * last actions (to cancel a mistake) and "finished". Desktop keeps the page as it is.
+ */
+function PhoneBar({ onCamera, showFinish }: { onCamera?: () => void; showFinish: boolean }) {
+  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const btn = { flex: 1, flexDirection: 'column', gap: 0.25, py: 1, minHeight: 56, borderRadius: 0, fontSize: '0.8rem' } as const;
+  return (
+    <>
+      <Box sx={{ display: { xs: 'block', md: 'none' }, height: 72 }} />
+      <Paper
+        elevation={8}
+        component="nav"
+        aria-label="פעולות מהירות"
+        sx={{
+          display: { xs: 'flex', md: 'none' },
+          position: 'fixed',
+          insetInline: 0,
+          bottom: 0,
+          zIndex: (t) => t.zIndex.appBar,
+          borderRadius: 0,
+          pb: 'env(safe-area-inset-bottom)',
+        }}
+      >
+        <Button sx={btn} disabled={!onCamera} onClick={onCamera}>
+          <QrCodeScannerRounded />
+          מצלמה
+        </Button>
+        <Button sx={btn} onClick={() => go('my-actions')}>
+          <HistoryRounded />
+          הפעולות שלי
+        </Button>
+        {showFinish && (
+          <Button sx={btn} onClick={() => go('finish-panel')}>
+            <DoneAllRounded />
+            סיימתי
+          </Button>
+        )}
+      </Paper>
+    </>
   );
 }
 
@@ -494,6 +584,7 @@ function ItemEntry({
   warehouseParam,
   onCancel,
   onSaved,
+  onQueue,
 }: {
   ctx: Ctx;
   item: BlindItem;
@@ -502,6 +593,8 @@ function ItemEntry({
   warehouseParam?: string;
   onCancel: () => void;
   onSaved: (r: CountResult) => void;
+  /** No connection: the count waits on the phone (outbox) and is sent later with the same action id. */
+  onQueue: (body: Record<string, unknown>, label: string) => void;
 }) {
   const [qty, setQtyRaw] = useState('');
   // Item 9 (Izik 18.12): a barcode scanned into the quantity field used to be cut to 7 digits and saved as a huge
@@ -527,17 +620,52 @@ function ItemEntry({
     else serialRef.current?.focus();
   }, [serialMode, item.matchedSerial, item.serialCounted]);
 
-  const save = useMutation({
-    mutationFn: () =>
-      api.post<{ result: CountResult }>(`/api/rounds/${ctx.roundId}/counts`, {
-        id: actionId.current,
-        itemCode: item.itemCode,
-        qty: serialMode ? 1 : Number(qty),
-        ...(serialMode ? { serial: serial.trim() } : {}),
-        ...(warehouseParam ? { warehouse: warehouseParam } : {}),
-      }),
-    onSuccess: (r) => onSaved(r.result),
+  const body = () => ({
+    id: actionId.current,
+    itemCode: item.itemCode,
+    qty: serialMode ? 1 : Number(qty),
+    ...(serialMode ? { serial: serial.trim() } : {}),
+    ...(warehouseParam ? { warehouse: warehouseParam } : {}),
   });
+  const label = () => `${item.itemName} (${item.itemCode}) · ${serialMode ? `מס״ד ${serial.trim()}` : `${num(Number(qty))} יח׳`}`;
+  const save = useMutation({
+    mutationFn: () => api.post<{ result: CountResult }>(`/api/rounds/${ctx.roundId}/counts`, body()),
+    onSuccess: (r) => onSaved(r.result),
+    // Lost the connection on the way: keep it on the phone with the same id (sent once, even if this one got through).
+    onError: (e) => {
+      if (e instanceof ApiError && e.isNetwork) onQueue(body(), label());
+    },
+  });
+
+  // 17.12 (Moti, item 7): continuous serial scanning - the camera stays open, every serial is its own saved unit.
+  const [burstOpen, setBurstOpen] = useState(false);
+  const [burst, setBurst] = useState<{ saved: number; last: { ok: boolean; text: string } | null; result: CountResult | null }>({
+    saved: 0,
+    last: null,
+    result: null,
+  });
+  const onBurstCode = (code: string) => {
+    const sn = code.toUpperCase().slice(0, 64);
+    api
+      .post<{ result: CountResult }>(`/api/rounds/${ctx.roundId}/counts`, {
+        id: uuid(),
+        itemCode: item.itemCode,
+        qty: 1,
+        serial: sn,
+        ...(warehouseParam ? { warehouse: warehouseParam } : {}),
+      })
+      .then((r) =>
+        setBurst((b) => ({ saved: b.saved + 1, last: { ok: true, text: `נשמר: ${sn}` }, result: r.result })),
+      )
+      .catch((e) => {
+        navigator.vibrate?.([80, 60, 80]);
+        setBurst((b) => ({ ...b, last: { ok: false, text: `${sn}: ${e instanceof ApiError ? e.message : 'לא נשמר'}` } }));
+      });
+  };
+  const closeBurst = () => {
+    setBurstOpen(false);
+    if (burst.result) onSaved(burst.result);
+  };
 
   const n = qty === '' ? NaN : Number(qty);
   const valid = serialMode ? serial.trim().length > 0 : Number.isInteger(n) && n >= 0 && n <= 1_000_000;
@@ -545,12 +673,13 @@ function ItemEntry({
   const step = (d: number) => setQty(String(Math.max(0, (Number.isFinite(n) ? n : 0) + d)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!valid || !online || disabled || save.isPending) return;
+    if (!valid || disabled || save.isPending) return;
     if (needsLargeConfirm) {
       setConfirmedLarge(n);
       return;
     }
-    save.mutate();
+    if (!online) onQueue(body(), label());
+    else save.mutate();
   };
 
   return (
@@ -578,6 +707,11 @@ function ItemEntry({
 
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           {item.recountRequested && <Chip label="ספירה חוזרת" sx={{ bgcolor: tokens.warningTint, color: tokens.warning }} />}
+          {item.recountRequested && item.recountNote && (
+            <Alert severity="warning" sx={{ width: '100%', py: 0 }}>
+              הערת המנהל: <bdi>{item.recountNote}</bdi>
+            </Alert>
+          )}
           {serialMode && <Chip label="פריט עם מס״ד – כל מס״ד הוא יחידה אחת" sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />}
           {item.counted && !item.recountRequested && !serialMode && (
             <Chip label="כבר נספר בסבב – כמות נוספת תתווסף לסה״כ" sx={{ bgcolor: tokens.accentTint, color: tokens.accent }} />
@@ -602,6 +736,32 @@ function ItemEntry({
             {item.serialCounted && serial === (item.matchedSerial ?? '') && (
               <Alert severity="warning">המס״ד {item.matchedSerial} כבר נספר בסבב הזה.</Alert>
             )}
+            {canScanLive() && (
+              <Button
+                variant="outlined"
+                startIcon={<QrCodeScannerRounded />}
+                onClick={() => setBurstOpen(true)}
+                disabled={disabled || !online}
+              >
+                סריקה רצופה במצלמה
+              </Button>
+            )}
+            <LiveScanner
+              open={burstOpen}
+              continuous
+              onClose={closeBurst}
+              onResult={onBurstCode}
+              status={
+                <Stack spacing={1}>
+                  <Alert severity={burst.last?.ok === false ? 'error' : 'success'} icon={false}>
+                    {burst.last ? burst.last.text : 'סרקו מס״ד אחרי מס״ד. כל יחידה נשמרת לבד.'}
+                  </Alert>
+                  <Button variant="contained" onClick={closeBurst}>
+                    סיום · נשמרו {num(burst.saved)} יחידות
+                  </Button>
+                </Stack>
+              }
+            />
           </Stack>
         ) : (
         <Stack direction="row" spacing={1.5} alignItems="stretch">
@@ -654,14 +814,14 @@ function ItemEntry({
           variant="contained"
           size="large"
           color={!serialMode && valid && n > LARGE_QTY ? 'warning' : 'primary'}
-          disabled={!valid || !online || disabled || save.isPending}
+          disabled={!valid || disabled || save.isPending}
           startIcon={save.isPending ? <CircularProgress size={20} color="inherit" /> : <CheckRounded />}
           sx={{ minHeight: 64, fontSize: '1.2rem' }}
         >
           {save.isPending
             ? 'שומר…'
             : !online
-              ? 'אין חיבור – לא ניתן לשמור'
+              ? 'אין חיבור – שמירה בטלפון, תישלח אחר כך'
               : serialMode
                 ? 'נמצא – ספירת יחידה אחת'
                 : needsLargeConfirm
@@ -803,7 +963,7 @@ function LastSaved({
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1.5} rowGap={1} sx={{ mt: 1 }}>
         {result.sapQty == null || result.comparison == null ? (
           <Typography variant="body2" sx={{ color: 'text.primary' }}>
-            {isRecount ? 'סה״כ בספירה החוזרת' : 'סה״כ נספר לפריט'} <b>{num(result.comparedQty)}</b>
+            {isRecount ? 'ספרת בספירה החוזרת' : 'ספרת עד עכשיו בפריט'} <b>{num(result.comparedQty)}</b>
           </Typography>
         ) : (
           <>
@@ -845,6 +1005,7 @@ function ItemList({
   pendingSerial,
   onFound,
   isManager,
+  emptyTitle,
 }: {
   title: string;
   hint?: string;
@@ -857,6 +1018,7 @@ function ItemList({
   pendingSerial?: string;
   onFound: (i: BlindItem, serial: string) => void;
   isManager: boolean;
+  emptyTitle?: string;
 }) {
   const label = useLabelPrint(isManager);
   return (
@@ -872,7 +1034,7 @@ function ItemList({
           ))}
         </Stack>
       ) : items.length === 0 ? (
-        <EmptyState title="לא נמצאו פריטים">
+        <EmptyState title={emptyTitle ?? 'לא נמצאו פריטים'}>
           {onException && canException ? (
             <Button variant="outlined" onClick={onException} sx={{ mt: 1 }}>
               הפריט לא ב-SAP? הוספת פריט חריג
@@ -896,6 +1058,11 @@ function ItemList({
                   <Typography variant="body2">
                     מק״ט <bdi>{i.itemCode}</bdi>
                   </Typography>
+                  {i.recountRequested && i.recountNote && (
+                    <Typography variant="body2" sx={{ color: tokens.warning, overflowWrap: 'anywhere' }}>
+                      <bdi>{i.recountNote}</bdi>
+                    </Typography>
+                  )}
                 </Box>
                 {i.recountRequested ? (
                   <Chip size="small" label="ספירה חוזרת" sx={{ bgcolor: tokens.warningTint, color: tokens.warning }} />
@@ -1177,11 +1344,11 @@ function RecentActions({ ctx, user }: { ctx: Ctx; user: User }) {
   const visible = (actions.data ?? []).filter((a) => a.warehouse === ctx.warehouse);
 
   return (
-    <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', position: { md: 'sticky' }, top: { md: 88 } }}>
+    <Paper id="my-actions" variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', position: { md: 'sticky' }, top: { md: 88 }, scrollMarginTop: 72 }}>
       <Box sx={{ px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}`, bgcolor: tokens.panel }}>
         <Typography variant="h4">הפעולות שלי</Typography>
         <Typography variant="body2" sx={{ fontSize: '0.85rem' }}>
-          כל פעולה נשמרת בשרת מיד. אפשר לצאת ולחזור בלי לאבד נתונים.
+          כל פעולה נשמרת בשרת מיד. בלי חיבור היא נשמרת בטלפון ונשלחת לבד כשהחיבור חוזר.
         </Typography>
       </Box>
       {actions.isLoading ? (

@@ -35,9 +35,36 @@ const STATUS_COLOR: Record<RoundStatus, { fg: string; bg: string }> = {
   closed: { fg: tokens.inkMuted, bg: tokens.panel },
 };
 
-export function RoundStatusChip({ status }: { status: RoundStatus }) {
-  const c = STATUS_COLOR[status];
-  return <Chip size="small" label={STATUS_HE[status]} sx={{ color: c.fg, bgcolor: c.bg }} />;
+/**
+ * 17.12 (Moti, item 6): one label that says where the round really stands - the round status alone
+ * reads "closed" both while it waits for Maly and after the stock was updated.
+ */
+export function roundStage(r: { status: RoundStatus; sapSentAt?: string | null; sapPostedAt?: string | null }): {
+  label: string;
+  fg: string;
+  bg: string;
+} {
+  if (r.status === 'closed') {
+    if (r.sapPostedAt) return { label: 'מלאי עודכן', fg: tokens.success, bg: tokens.successTint };
+    if (r.sapSentAt) return { label: 'טיוטה ב-SAP', fg: tokens.accent, bg: tokens.accentTint };
+    return { label: 'ממתין למלי', fg: tokens.warning, bg: tokens.warningTint };
+  }
+  const label = r.status === 'open' ? 'בספירה' : r.status === 'review' ? 'בבדיקה' : STATUS_HE[r.status];
+  const c = STATUS_COLOR[r.status];
+  return { label, fg: c.fg, bg: c.bg };
+}
+
+export function RoundStatusChip({
+  status,
+  sapSentAt,
+  sapPostedAt,
+}: {
+  status: RoundStatus;
+  sapSentAt?: string | null;
+  sapPostedAt?: string | null;
+}) {
+  const s = roundStage({ status, sapSentAt, sapPostedAt });
+  return <Chip size="small" label={s.label} sx={{ color: s.fg, bgcolor: s.bg }} />;
 }
 
 const STATE_COLOR: Record<ItemState, { fg: string; bg: string }> = {

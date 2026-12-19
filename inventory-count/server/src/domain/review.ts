@@ -29,7 +29,7 @@ export interface ItemRow {
   notes: number;
 }
 
-export type ItemFilter = 'all' | 'counted' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'approved' | 'notes';
+export type ItemFilter = 'all' | 'counted' | 'diff' | 'not_counted' | 'zero_found' | 'multi_zone' | 'recount' | 'recount_wait' | 'recount_back' | 'approved' | 'notes';
 /** code: same SKU in all warehouses side by side. recent: last counted first. */
 export type ItemSort = 'code' | 'recent';
 
@@ -118,6 +118,12 @@ export class ReviewService {
         return items.filter((i) => i.zones > 1);
       case 'recount':
         return items.filter((i) => i.openRecount || i.recounted !== null);
+      // 17.12 (Moti, item 3): an open request is closed only by an approval, and a new request cancels the old
+      // recount actions - so an open request with a recount is "back from the counter, waiting for approval".
+      case 'recount_wait':
+        return items.filter((i) => i.openRecount && i.recounted === null);
+      case 'recount_back':
+        return items.filter((i) => i.openRecount && i.recounted !== null);
       case 'approved':
         return items.filter((i) => i.approvedQty !== null);
       case 'notes':
@@ -181,6 +187,8 @@ export class ReviewService {
         zeroFound: items.filter((i) => i.sapQty === 0 && (i.finalQty ?? 0) > 0).length,
         multiZone: items.filter((i) => i.zones > 1).length,
         openRecounts: items.filter((i) => i.openRecount).length,
+        recountsWaiting: items.filter((i) => i.openRecount && i.recounted === null).length,
+        recountsBack: items.filter((i) => i.openRecount && i.recounted !== null).length,
         exceptionsPending,
         approved: items.filter((i) => i.approvedQty !== null).length,
       },

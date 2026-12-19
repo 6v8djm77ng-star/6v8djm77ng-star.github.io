@@ -9,7 +9,14 @@ export const pct = (p: number) => `${Math.round(p * 100)}%`;
 
 const dtf = new Intl.DateTimeFormat('he-IL', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Jerusalem' });
 const tf = new Intl.DateTimeFormat('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
-export const dateTime = (iso: string | null | undefined) => (iso ? dtf.format(new Date(iso)) : '—');
+// Isolated left-to-right (U+2066…U+2069), so "19.12.2026, 11:40" does not turn into "11:40 ,19.12.2026" inside Hebrew,
+// and the non-breaking space keeps the time on the date's line on a phone.
+const LRI = '\u2066';
+const PDI = '\u2069';
+export const dateTime = (iso: string | null | undefined) =>
+  iso ? LRI + dtf.format(new Date(iso)).replace(', ', ',\u00A0') + PDI : '—';
+/** a name typed by people (zone, round): isolated so Latin letters and digits in it don't scramble the line */
+export const isolate = (s: string) => '\u2068' + s + PDI;
 export const time = (iso: string | null | undefined) => (iso ? tf.format(new Date(iso)) : '—');
 
 export const STATUS_HE: Record<RoundStatus, string> = { open: 'פתוח', paused: 'מושהה', review: 'בבקרה', closed: 'סגור' };

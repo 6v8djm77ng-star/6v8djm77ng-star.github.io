@@ -26,7 +26,8 @@ export function UsersPage({ me }: { me: User }) {
   const qc = useQueryClient();
   const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<{ users: User[] }>('/api/users').then((r) => r.users) });
   const [form, setForm] = useState({ username: '', displayName: '', role: 'counter' as Role, pin: '' });
-  const [pinFor, setPinFor] = useState<{ id: number; pin: string } | null>(null);
+  // promote: a counter becoming a manager gets a new 6-8 digit PIN in the same step (server rule, 19.12)
+  const [pinFor, setPinFor] = useState<{ id: number; pin: string; promote?: boolean } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
 
   const create = useMutation({
@@ -40,15 +41,21 @@ export function UsersPage({ me }: { me: User }) {
   const update = useMutation({
     mutationFn: (v: { id: number; body: Partial<{ active: boolean; role: Role; pin: string }> }) => api.patch(`/api/users/${v.id}`, v.body),
     onSuccess: (_, v) => {
-      if (v.body.pin) setFlash('הקוד עודכן. ההתחברויות הקיימות של המשתמש נותקו.');
+      if (v.body.role === 'manager' && v.body.pin) setFlash('המשתמש מונה למנהל עם קוד חדש. ההתחברויות הקיימות שלו נותקו.');
+      else if (v.body.pin) setFlash('הקוד עודכן. ההתחברויות הקיימות של המשתמש נותקו.');
       setPinFor(null);
       void qc.invalidateQueries({ queryKey: ['users'] });
     },
   });
 
+  const change = (v: { id: number; body: Partial<{ active: boolean; role: Role; pin: string }> }) => {
+    create.reset();
+    update.mutate(v);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setFlash(null);
+    update.reset(); // an old error must not stay next to a new result (screens review 19.12)
     create.mutate();
   };
   const err = create.error ?? update.error;
@@ -88,7 +95,7 @@ export function UsersPage({ me }: { me: User }) {
               onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })}
               inputProps={{ inputMode: 'numeric', dir: 'ltr' }}
             />
-            <Button type="submit" variant="contained" disabled={create.isPending || form.pin.length < 4 || !form.username || !form.displayName}>
+            <Button type="submit" variant="contained" disabled={create.isPending || form.pin.length < (form.role === 'manager' ? 6 : 4) || !form.username || !form.displayName}>
               יצירת משתמש
             </Button>
           </Stack>
@@ -123,7 +130,11 @@ export function UsersPage({ me }: { me: User }) {
                           size="small"
                           value={u.role}
                           disabled={locked(u)}
-                          onChange={(e) => update.mutate({ id: u.id, body: { role: e.target.value as Role } })}
+                          onChange={(e) => {
+                            const role = e.target.value as Role;
+                            if (role === 'manager' && u.role !== 'manager') setPinFor({ id: u.id, pin: '', promote: true });
+                            else change({ id: u.id, body: { role } });
+                          }}
                           inputProps={{ 'aria-label': `תפקיד ${u.displayName}` }}
                         >
                           <MenuItem value="counter">סופר</MenuItem>
@@ -131,15 +142,23 @@ export function UsersPage({ me }: { me: User }) {
                         </TextField>
                       </TableCell>
                       <TableCell>
-                        <Switch
-                          checked={u.active}
-                          disabled={!admin || u.id === me.id || (u.canManageUsers && u.id !== me.id)}
-                          onChange={(e) => update.mutate({ id: u.id, body: { active: e.target.checked } })}
-                          inputProps={{ 'aria-label': `${u.displayName} פעיל` }}
-                        />
+                        {!admin || u.id === me.id || (u.canManageUsers && u.id !== me.id) ? (
+                          // read-only: a disabled switch looked the same on and off (screens review 19.12)
+                          <Chip
+                            size="small"
+                            label={u.active ? 'פעיל' : 'מושבת'}
+                            sx={u.active ? { bgcolor: tokens.successTint, color: tokens.success } : { bgcolor: tokens.line, color: tokens.inkMuted }}
+                          />
+                        ) : (
+                          <Switch
+                            checked={u.active}
+                            onChange={(e) => change({ id: u.id, body: { active: e.target.checked } })}
+                            inputProps={{ 'aria-label': `${u.displayName} פעיל` }}
+                          />
+                        )}
                       </TableCell>
                       <TableCell>
-                        {locked(u) ? (
+                        {locked(u) && !(pinFor?.promote && pinFor.id === u.id) ? (
                           <Typography variant="body2" sx={{ color: tokens.inkMuted }}>
                             {u.id === me.id ? 'בלחיצה על השם שלך למעלה' : u.canPostSap ? 'רק היא או בשרת' : admin ? 'רק הוא עצמו' : '—'}
                           </Typography>
@@ -147,14 +166,21 @@ export function UsersPage({ me }: { me: User }) {
                           <Stack direction="row" spacing={1}>
                             <TextField
                               size="small"
-                              placeholder="קוד חדש"
+                              placeholder={pinFor.promote ? 'קוד מנהל (6–8)' : 'קוד חדש'}
                               value={pinFor.pin}
-                              onChange={(e) => setPinFor({ id: u.id, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })}
+                              onChange={(e) => setPinFor({ ...pinFor, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })}
                               inputProps={{ inputMode: 'numeric', dir: 'ltr', 'aria-label': 'קוד חדש' }}
                               sx={{ width: 110 }}
                             />
-                            <Button size="small" variant="contained" disabled={pinFor.pin.length < 4} onClick={() => update.mutate({ id: u.id, body: { pin: pinFor.pin } })}>
-                              שמירה
+                            <Button
+                              size="small"
+                              variant="contained"
+                              disabled={update.isPending || pinFor.pin.length < (pinFor.promote || u.role === 'manager' ? 6 : 4)}
+                              onClick={() =>
+                                change({ id: u.id, body: pinFor.promote ? { role: 'manager', pin: pinFor.pin } : { pin: pinFor.pin } })
+                              }
+                            >
+                              {pinFor.promote ? 'מינוי למנהל' : 'שמירה'}
                             </Button>
                             <Button size="small" onClick={() => setPinFor(null)}>ביטול</Button>
                           </Stack>

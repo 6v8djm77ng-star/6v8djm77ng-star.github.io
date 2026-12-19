@@ -294,7 +294,7 @@ export async function buildApp(opts: {
   app.get('/api/rounds/:id/items', manager, async (req) => {
     const q = z
       .object({
-        filter: z.enum(['all', 'counted', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'approved', 'notes']).default('all'),
+        filter: z.enum(['all', 'counted', 'diff', 'not_counted', 'zero_found', 'multi_zone', 'recount', 'recount_wait', 'recount_back', 'approved', 'notes']).default('all'),
         sort: z.enum(['code', 'recent']).default('code'),
         warehouse: z.string().optional(),
         q: z.string().max(100).optional(),

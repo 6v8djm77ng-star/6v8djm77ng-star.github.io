@@ -126,6 +126,7 @@ export interface BlindItem {
   barcodes: string[];
   counted: boolean;
   recountRequested: boolean;
+  recountNote?: string;
   serialManaged: boolean;
   matchedSerial?: string;
   serialCounted?: boolean;
@@ -214,6 +215,8 @@ export interface Dashboard {
     zeroFound: number;
     multiZone: number;
     openRecounts: number;
+    recountsWaiting: number;
+    recountsBack: number;
     exceptionsPending: number;
     approved: number;
   };
