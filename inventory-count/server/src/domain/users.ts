@@ -22,6 +22,11 @@ const LOCK_MS = 5 * 60 * 1000;
 /** failed logins from one address across all usernames (PIN spraying) */
 const MAX_IP_FAILS = 30;
 const IP_WINDOW_MS = 15 * 60 * 1000;
+/** failures on one username from all addresses together, then that name waits (second review 19.12) */
+const MAX_USER_FAILS = 20;
+/** wrong current PIN in "change my PIN": then the sessions end and the user logs in again */
+const MAX_SELF_PIN_FAILS = 5;
+const isLoopback = (ip: string) => ip === '' || ip === '::1' || ip.startsWith('127.') || ip === '::ffff:127.0.0.1';
 
 interface Row {
   id: number;
@@ -46,6 +51,9 @@ export class UserService {
   private ipFails = new Map<string, { count: number; since: number }>();
   private toUser: (r: Row) => User;
   private posters: Set<string>;
+  private admins: Set<string>;
+  private userFails = new Map<string, { count: number; since: number }>();
+  private selfPinFails = new Map<number, number>();
   private dummyHash: Promise<string> | null = null;
   constructor(
     private db: Db,
@@ -53,7 +61,8 @@ export class UserService {
     userAdmins: string[] = ['admin', 'moti'],
   ) {
     this.posters = new Set(sapPosters.map((s) => s.toLowerCase()));
-    this.toUser = userMapper(this.posters, new Set(userAdmins.map((s) => s.toLowerCase())));
+    this.admins = new Set(userAdmins.map((s) => s.toLowerCase()));
+    this.toUser = userMapper(this.posters, this.admins);
   }
 
   /** null actor = the server itself (bootstrap, server tools): trusted, no app-level permission check */
@@ -124,14 +133,26 @@ export class UserService {
       }
       if (id === actor.id && input.pin) throw new AppError('VALIDATION', 'את הקוד שלך מחליפים במסך "החלפת קוד", עם הקוד הנוכחי');
       // Nobody takes over the SAP poster or the other user admin by resetting a PIN (review 19.12).
-      if (u.canPostSap && (input.pin || (input.role && input.role !== u.role))) {
+      // by NAME, not by role (second review 19.12: a counter named maly was promoted and got the poster's rights)
+      const isPoster = this.posters.has(u.username.toLowerCase());
+      const isAdmin = this.admins.has(u.username.toLowerCase());
+      if (isPoster && (input.pin || (input.role && input.role !== u.role))) {
         throw new AppError('FORBIDDEN', 'את הקוד וההרשאה של המשתמש המורשה ל-SAP אפשר לשנות רק בשרת או על ידה עצמה');
       }
-      if (u.canManageUsers && id !== actor.id && (input.pin || input.active === false || (input.role && input.role !== u.role))) {
-        throw new AppError('FORBIDDEN', 'אי אפשר לשנות קוד, הרשאה או סטטוס של מנהל משתמשים אחר');
+      if (
+        isAdmin &&
+        id !== actor.id &&
+        (input.pin || input.active === false || (input.role && input.role !== u.role) ||
+          (input.displayName !== undefined && input.displayName.trim() !== u.displayName))
+      ) {
+        throw new AppError('FORBIDDEN', 'אי אפשר לשנות קוד, שם, הרשאה או סטטוס של מנהל משתמשים אחר');
+      }
+      // A counter who becomes a manager gets a new manager-strength PIN in the same step (second review 19.12).
+      if (input.role === 'manager' && u.role !== 'manager' && !input.pin) {
+        throw new AppError('VALIDATION', 'מינוי למנהל דורש קוד חדש של 6 עד 8 ספרות');
       }
     }
-    if (input.pin !== undefined) validatePin(input.pin, !!actor && (input.role ?? u.role) === 'manager');
+    if (input.pin !== undefined) validatePin(input.pin, (input.role ?? u.role) === 'manager' && !!actor);
     this.db
       .prepare('UPDATE users SET display_name=?, role=?, active=?, pin_hash=COALESCE(?, pin_hash) WHERE id=?')
       .run(
@@ -153,7 +174,19 @@ export class UserService {
   /** Own PIN change: needs the current PIN. The only way the SAP poster's PIN changes from the app. */
   async changeOwnPin(user: User, currentPin: string, newPin: string) {
     const r = this.db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(user.id) as Row | undefined;
-    if (!r || !(await verifyPin(currentPin, r.pin_hash))) throw new AppError('UNAUTHORIZED', 'הקוד הנוכחי שגוי');
+    if (!r || !(await verifyPin(currentPin, r.pin_hash))) {
+      // second review 19.12: someone holding an unlocked tablet must not guess the PIN here without limit
+      const n = (this.selfPinFails.get(user.id) ?? 0) + 1;
+      this.selfPinFails.set(user.id, n);
+      if (n >= MAX_SELF_PIN_FAILS) {
+        this.selfPinFails.delete(user.id);
+        this.revokeSessions(user.id);
+        audit(this.db, user.id, 'user.pin_self_locked', 'user', user.id);
+        throw new AppError('UNAUTHORIZED', 'יותר מדי ניסיונות. החיבור נותק – יש להתחבר מחדש עם הקוד.');
+      }
+      throw new AppError('UNAUTHORIZED', 'הקוד הנוכחי שגוי');
+    }
+    this.selfPinFails.delete(user.id);
     validatePin(newPin, r.role === 'manager');
     if (currentPin === newPin) throw new AppError('VALIDATION', 'הקוד החדש זהה לנוכחי');
     this.db.prepare('UPDATE users SET pin_hash=? WHERE id=?').run(await hashPin(newPin), user.id);
@@ -169,9 +202,17 @@ export class UserService {
   async login(username: string, pin: string, ip = '') {
     const now = Date.now();
     const key = `${username.trim().toLowerCase()}|${ip}`;
+    const name = username.trim().toLowerCase();
     const f = this.fails.get(key);
-    const g = this.ipFails.get(ip);
-    if ((f && f.count >= MAX_FAILS && now < f.until) || (g && g.count >= MAX_IP_FAILS && now - g.since < IP_WINDOW_MS)) {
+    // Behind the local proxy every request may come from 127.0.0.1: an address limit there would lock out everyone
+    // (second review 19.12), so it counts only real client addresses. The per-name limit below always counts.
+    const g = isLoopback(ip) ? undefined : this.ipFails.get(ip);
+    const h = this.userFails.get(name);
+    if (
+      (f && f.count >= MAX_FAILS && now < f.until) ||
+      (g && g.count >= MAX_IP_FAILS && now - g.since < IP_WINDOW_MS) ||
+      (h && h.count >= MAX_USER_FAILS && now - h.since < IP_WINDOW_MS)
+    ) {
       throw new AppError('RATE_LIMITED', 'יותר מדי ניסיונות כושלים. נסו שוב בעוד כמה דקות.');
     }
     const r = this.db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE AND active=1').get(username.trim()) as
@@ -183,10 +224,13 @@ export class UserService {
     if (!r || !ok) {
       const base = f && now < f.until ? f.count : 0;
       this.fails.set(key, { count: base + 1, until: now + LOCK_MS });
-      const gb = g && now - g.since < IP_WINDOW_MS ? g : { count: 0, since: now };
-      this.ipFails.set(ip, { count: gb.count + 1, since: gb.since });
-      if (this.fails.size > 10_000) this.fails.clear();
-      if (this.ipFails.size > 10_000) this.ipFails.clear();
+      if (!isLoopback(ip)) {
+        const gb = g && now - g.since < IP_WINDOW_MS ? g : { count: 0, since: now };
+        this.ipFails.set(ip, { count: gb.count + 1, since: gb.since });
+      }
+      const hb = h && now - h.since < IP_WINDOW_MS ? h : { count: 0, since: now };
+      this.userFails.set(name, { count: hb.count + 1, since: hb.since });
+      this.prune(now);
       throw new AppError('UNAUTHORIZED', 'שם משתמש או קוד שגויים');
     }
     this.fails.delete(key);
@@ -195,6 +239,13 @@ export class UserService {
     this.db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)').run(hash, r.id, expires);
     audit(this.db, r.id, 'auth.login', 'user', r.id);
     return { token, user: this.toUser(r), expires };
+  }
+
+  /** drops expired entries only (a full clear() let anyone reset every lock by filling the map) */
+  private prune(now: number) {
+    if (this.fails.size > 5_000) for (const [k, v] of this.fails) if (now >= v.until) this.fails.delete(k);
+    if (this.ipFails.size > 5_000) for (const [k, v] of this.ipFails) if (now - v.since >= IP_WINDOW_MS) this.ipFails.delete(k);
+    if (this.userFails.size > 5_000) for (const [k, v] of this.userFails) if (now - v.since >= IP_WINDOW_MS) this.userFails.delete(k);
   }
 
   userForToken(token: string | undefined): User | null {

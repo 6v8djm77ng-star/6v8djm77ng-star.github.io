@@ -24,18 +24,23 @@ const opt = (n: string) => {
 };
 const pin = process.env.NEW_PIN ?? '';
 if (!username || username.startsWith('--') || !pin) {
-  console.log('usage: NEW_PIN=<digits> node dist/tools/set-pin.js <username> [--create --name <display name> --role manager|counter]');
+  console.log('usage: NEW_PIN=<digits> node dist/tools/set-pin.js <username> [--reactivate] [--create --name <display name> --role manager|counter]');
   process.exit(2);
 }
 const db = openDatabase(resolve(cfg.DB_PATH));
 const users = new UserService(db, cfg.SAP_POSTERS, cfg.USER_ADMINS);
 try {
   const found = users.list().find((u) => u.username.toLowerCase() === username.toLowerCase());
+  // manager PINs: 6-8 digits, not a run or one repeated digit (second review 19.12)
+  const role = found ? found.role : opt('role') === 'counter' ? 'counter' : 'manager';
+  if (role === 'manager' && (!/^\d{6,8}$/.test(pin) || /^(\d)\1+$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin))) {
+    throw new Error('a manager PIN must be 6-8 digits, not one repeated digit or a run');
+  }
   if (found) {
-    await users.update(null, found.id, { pin, active: true });
-    console.log(`OK  PIN of "${found.username}" changed; the user was logged out everywhere`);
+    // a disabled user stays disabled unless --reactivate is given (second review 19.12)
+    await users.update(null, found.id, { pin, ...(args.includes('--reactivate') ? { active: true } : {}) });
+    console.log(`OK  PIN of "${found.username}" changed; the user was logged out everywhere${found.active || args.includes('--reactivate') ? '' : ' (still disabled; add --reactivate)'}`);
   } else if (args.includes('--create')) {
-    const role = opt('role') === 'counter' ? 'counter' : 'manager';
     const u = await users.create(null, { username, displayName: opt('name') ?? username, role, pin });
     console.log(`OK  user "${u.username}" created (${u.role}${u.canPostSap ? ', SAP authorised' : ''})`);
   } else {

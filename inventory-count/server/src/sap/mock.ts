@@ -125,6 +125,16 @@ export class MockSapGateway implements SapGateway {
     return { docEntry, docNum: docEntry };
   }
 
+  async findCountingByReference(reference: string, _since: string) {
+    const d = [...this.createdDocuments].reverse().find((x) => (x.ref2 ?? x.reference).slice(0, 11) === reference.slice(0, 11));
+    return d ? { docEntry: d.docEntry, docNum: d.docEntry, open: !this.postings.some((p) => p.countingEntry === d.docEntry) } : null;
+  }
+
+  async findPostingForCounting(countingEntry: number) {
+    const p = this.postings.find((x) => x.countingEntry === countingEntry);
+    return p ? { docEntry: p.docEntry, docNum: p.docEntry } : null;
+  }
+
   async getInventoryCounting(docEntry: number): Promise<CountingDoc> {
     const doc = this.createdDocuments.find((d) => d.docEntry === docEntry);
     if (!doc) throw new Error(`מסמך ספירה ${docEntry} לא נמצא`);

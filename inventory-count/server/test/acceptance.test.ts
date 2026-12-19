@@ -206,7 +206,8 @@ describe('review flow and SAP document', () => {
     // …but an item marked for recount can be counted
     await mgr('POST', `/api/rounds/${roundId}/recounts`, { warehouse: '151', itemCode: '1111', assignedTo: bobId });
     const re = (await count(bob, '1111', 14)).body.result;
-    expect(re).toMatchObject({ type: 'recount', totalCounted: 12, totalRecounted: 14 });
+    // blind (second review 19.12): the counter sees only his own units, not alice's first count
+    expect(re).toMatchObject({ type: 'recount', totalCounted: 0, totalRecounted: 14 });
     // recount assigned to bob: alice cannot do it
     expect((await count(alice, '1111', 1)).status).toBe(403);
 

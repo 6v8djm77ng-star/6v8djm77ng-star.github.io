@@ -75,7 +75,7 @@ export class ReviewService {
              COUNT(*) AS actions,
              COUNT(DISTINCT c.user_id) AS counters,
              COUNT(DISTINCT c.zone_id) AS zones,
-             GROUP_CONCAT(DISTINCT z.name) AS zone_names,
+             REPLACE(GROUP_CONCAT(DISTINCT z.name), ',', ', ') AS zone_names,
              MAX(c.created_at) AS last_at
            FROM count_actions c LEFT JOIN zones z ON z.id=c.zone_id
            WHERE c.round_id=? AND c.status='saved'
@@ -300,6 +300,18 @@ export class ReviewService {
       .prepare("SELECT 1 FROM recount_requests WHERE round_id=? AND warehouse=? AND item_code=? AND status='open'")
       .get(roundId, input.warehouse, input.itemCode);
     if (open) throw new AppError('CONFLICT', 'כבר יש בקשה פתוחה לספירה חוזרת של הפריט');
+    // A second recount replaces the first one; it is not added to it (review 19.12: 20 + 21 showed as 41).
+    // The earlier recount stays in the history as cancelled.
+    const superseded = this.db
+      .prepare(
+        `UPDATE count_actions SET status='cancelled', cancel_reason='הוחלף בספירה חוזרת חדשה', cancelled_by=?,
+                cancelled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE round_id=? AND warehouse=? AND item_code=? AND type='recount' AND status='saved'`,
+      )
+      .run(actor.id, roundId, input.warehouse, input.itemCode);
+    if (superseded.changes) {
+      audit(this.db, actor.id, 'recount.superseded', 'round', roundId, { ...input, actions: superseded.changes });
+    }
     this.db
       .prepare('INSERT INTO recount_requests (round_id, warehouse, item_code, assigned_to, note, created_by) VALUES (?,?,?,?,?,?)')
       .run(roundId, input.warehouse, input.itemCode, input.assignedTo ?? null, input.note?.trim() || null, actor.id);
@@ -332,6 +344,18 @@ export class ReviewService {
       if (saved.n === 0) {
         throw new AppError('VALIDATION', 'הפריט לא נספר. אישור 0 יאפס את המלאי שלו ב-SAP – נדרש אישור מפורש.');
       }
+    }
+    // Red team 19.12: a manager who approves a quantity other than what was counted explains why, in writing.
+    const t = this.db
+      .prepare(
+        `SELECT SUM(CASE WHEN type IN ('count','correction') THEN qty END) AS counted,
+                SUM(CASE WHEN type='recount' THEN qty END) AS recounted
+         FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved'`,
+      )
+      .get(roundId, input.warehouse, input.itemCode) as { counted: number | null; recounted: number | null };
+    const countedQty = t.recounted ?? t.counted;
+    if (countedQty !== null && qty !== countedQty && (input.note?.trim().length ?? 0) < 5) {
+      throw new AppError('VALIDATION', `אישור כמות שונה ממה שנספר (${countedQty}) דורש הסבר של 5 תווים לפחות`);
     }
     this.db.transaction(() => {
       this.db

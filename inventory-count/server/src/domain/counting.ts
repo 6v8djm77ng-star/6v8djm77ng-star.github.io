@@ -56,6 +56,7 @@ interface Ctx {
   status: RoundStatus;
   warehouse: string;
   zoneId: number | null;
+  role: 'manager' | 'counter';
 }
 
 export class CountingService {
@@ -110,16 +111,17 @@ export class CountingService {
     return this.notes(user, roundId, input.itemCode, input.warehouse).find((n) => n.id === input.id)!;
   }
 
-  /** Notes on one item in the counter's warehouse (all counters' notes: they carry no quantities). */
+  /** Notes on one item. A counter sees only his own (review 19.12: another counter's note can carry a quantity). */
   notes(user: User, roundId: number, itemCode: string, warehouse?: string): ItemNote[] {
     const ctx = this.context(user, roundId, warehouse);
+    const own = user.role === 'counter';
     return this.db
       .prepare(
         `SELECT n.id, n.text, n.created_at AS createdAt, u.display_name AS userName
          FROM item_notes n JOIN users u ON u.id=n.user_id
-         WHERE n.round_id=? AND n.warehouse=? AND n.item_code=? ORDER BY n.created_at`,
+         WHERE n.round_id=? AND n.warehouse=? AND n.item_code=? ${own ? 'AND n.user_id=?' : ''} ORDER BY n.created_at`,
       )
-      .all(roundId, ctx.warehouse, itemCode) as ItemNote[];
+      .all(...[roundId, ctx.warehouse, itemCode, ...(own ? [user.id] : [])]) as ItemNote[];
   }
 
   /** Resolves where this user counts. Counters must be assigned; managers may count any round warehouse. */
@@ -129,13 +131,13 @@ export class CountingService {
       const a = this.rounds.assignmentFor(user.id);
       if (!a || a.roundId !== roundId) throw new AppError('FORBIDDEN', 'לא שובצת לסבב הזה. פנה למנהל הספירה.');
       if (warehouse && warehouse !== a.warehouse) throw new AppError('FORBIDDEN', 'שובצת למחסן אחר');
-      return { roundId, status: round.status, warehouse: a.warehouse, zoneId: a.zoneId };
+      return { roundId, status: round.status, warehouse: a.warehouse, zoneId: a.zoneId, role: 'counter' };
     }
     const wh = warehouse ?? round.warehouses[0]!;
     if (!round.warehouses.includes(wh)) throw new AppError('VALIDATION', 'המחסן לא שייך לסבב');
     const a = this.rounds.assignmentFor(user.id);
     const zoneId = a && a.roundId === roundId && a.warehouse === wh ? a.zoneId : null;
-    return { roundId, status: round.status, warehouse: wh, zoneId };
+    return { roundId, status: round.status, warehouse: wh, zoneId, role: user.role };
   }
 
   /** Exact match by barcode or item code (scanner path). */
@@ -276,7 +278,15 @@ export class CountingService {
       )
       .get(ctx.roundId, r.warehouse, r.item_code);
     const serialManaged = this.isSerialManaged(ctx.roundId, r.warehouse, r.item_code);
-    const serials = serialManaged && tokens?.length ? this.matchingSerials(ctx, r.item_code, tokens, matched) : [];
+    // A counter gets a serial back only when he typed or scanned it in full (review 19.12: a partial search listed
+    // SAP's serials, i.e. what is supposed to be on the shelf). Managers keep the partial search.
+    const serials = !serialManaged || !tokens?.length
+      ? []
+      : ctx.role === 'counter'
+        ? matched
+          ? [{ serial: matched.mnf_serial || matched.serial, found: this.serialCounted(ctx.roundId, r.warehouse, r.item_code, matched.serial) }]
+          : []
+        : this.matchingSerials(ctx, r.item_code, tokens, matched);
     return {
       warehouse: r.warehouse,
       itemCode: r.item_code,
@@ -351,15 +361,24 @@ export class CountingService {
       if (this.totals(roundId, ctx.warehouse, input.itemCode).counted + qty < 0) {
         throw new AppError('VALIDATION', 'התיקון יוצר כמות שלילית. אפשר להוריד רק ממה שכבר נספר.');
       }
+      // review 19.12: a counter's correction may only take back what he counted himself, not another counter's units
+      if (user.role === 'counter' && this.ownCounted(roundId, ctx.warehouse, input.itemCode, user.id) + qty < 0) {
+        throw new AppError('VALIDATION', 'אפשר לתקן רק את מה שספרת בעצמך. ספירה של סופר אחר מתקן רק מנהל.');
+      }
       type = 'correction';
     } else {
       if (qty < 0 || qty > MAX_QTY) throw new AppError('VALIDATION', `הכמות חייבת להיות בין 0 ל-${MAX_QTY.toLocaleString()}`);
       type = 'count';
     }
 
-    const recount = this.openRecount(roundId, ctx.warehouse, input.itemCode);
+    // A recount exists only in review (review 19.12: a request left open after review->open turned normal counts
+    // of other zones into recounts).
+    const recount = ctx.status === 'review' ? this.openRecount(roundId, ctx.warehouse, input.itemCode) : undefined;
     if (recount && type === 'count') {
-      if (recount.assigned_to && recount.assigned_to !== user.id && user.role !== 'manager') {
+      const assignee = recount.assigned_to
+        ? (this.db.prepare('SELECT active FROM users WHERE id=?').get(recount.assigned_to) as { active: number } | undefined)
+        : undefined;
+      if (recount.assigned_to && assignee?.active && recount.assigned_to !== user.id && user.role !== 'manager') {
         throw new AppError('FORBIDDEN', 'הספירה החוזרת לפריט הזה שויכה לסופר אחר');
       }
       type = 'recount';
@@ -403,14 +422,19 @@ export class CountingService {
     return this.result(row, false, user);
   }
 
-  private totals(roundId: number, warehouse: string, itemCode: string) {
+  private totals(roundId: number, warehouse: string, itemCode: string, userId?: number) {
     return this.db
       .prepare(
         `SELECT COALESCE(SUM(CASE WHEN type IN ('count','correction') THEN qty END),0) AS counted,
                 COALESCE(SUM(CASE WHEN type='recount' THEN qty END),0) AS recounted
-         FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved'`,
+         FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved'
+           ${userId === undefined ? '' : 'AND user_id=?'}`,
       )
-      .get(roundId, warehouse, itemCode) as { counted: number; recounted: number };
+      .get(...[roundId, warehouse, itemCode, ...(userId === undefined ? [] : [userId])]) as { counted: number; recounted: number };
+  }
+
+  private ownCounted(roundId: number, warehouse: string, itemCode: string, userId: number) {
+    return this.totals(roundId, warehouse, itemCode, userId).counted;
   }
 
   private result(a: ActionRow, duplicate: boolean, user: User): CountResult {
@@ -420,7 +444,11 @@ export class CountingService {
     const item = this.db
       .prepare('SELECT * FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=?')
       .get(a.round_id, a.warehouse, a.item_code) as SnapRow;
-    const t = this.totals(a.round_id, a.warehouse, a.item_code);
+    // A counter sees only his own units (review 19.12: the item total showed the other counters' work, and in a
+    // recount it showed the first count, so the recount was not independent).
+    const t = reveal
+      ? this.totals(a.round_id, a.warehouse, a.item_code)
+      : this.totals(a.round_id, a.warehouse, a.item_code, a.user_id);
     const compared = a.type === 'recount' ? t.recounted : t.counted;
     return {
       actionId: a.id,
@@ -480,11 +508,24 @@ export class CountingService {
     if (a.status === 'cancelled') throw new AppError('CONFLICT', 'הפעולה כבר בוטלה');
     const round = this.rounds.get(a.round_id);
     // a counter may fix his own recount mistake in review (review 19.12); everything else needs an open round or a manager
-    const ownRecountInReview = round.status === 'review' && a.type === 'recount';
+    // ...but only while the recount is still open: once a manager decided on it, the decision stands (review 19.12:
+    // the cancel deleted the approval and the first count went to SAP).
+    const ownRecountInReview =
+      round.status === 'review' && a.type === 'recount' && !!this.openRecount(a.round_id, a.warehouse, a.item_code);
     if (round.status === 'closed' || (round.status !== 'open' && user.role !== 'manager' && !ownRecountInReview)) {
       throw new AppError('ROUND_NOT_ACTIVE', 'אי אפשר לבטל פעולות בסבב במצב הנוכחי');
     }
     if (!reason.trim()) throw new AppError('VALIDATION', 'חובה לכתוב סיבת ביטול');
+    if (a.type !== 'recount') {
+      const t = this.totals(a.round_id, a.warehouse, a.item_code);
+      if (t.counted - a.qty < 0) {
+        throw new AppError('VALIDATION', 'הביטול יוצר כמות שלילית. יש לבטל קודם את התיקון שהוריד מהכמות.');
+      }
+    }
+    // A manager who cancels someone else's count explains why (red team 19.12: shrinkage hidden by a silent cancel).
+    if (user.role === 'manager' && a.user_id !== user.id && reason.trim().length < 5) {
+      throw new AppError('VALIDATION', 'ביטול ספירה של סופר אחר דורש הסבר של 5 תווים לפחות');
+    }
     this.db
       .prepare(
         "UPDATE count_actions SET status='cancelled', cancel_reason=?, cancelled_by=?, cancelled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
@@ -543,11 +584,27 @@ export class CountingService {
         .prepare('SELECT 1 FROM exception_items WHERE round_id=? AND serial=? COLLATE NOCASE')
         .get(roundId, serial);
       if (dup) throw new AppError('CONFLICT', `המס״ד ${serial} כבר דווח כפריט חריג בסבב הזה`);
-      // A serial that SAP knows in this warehouse is counted on its item, never as an exception (review 19.12).
-      const known = this.findSerial(ctx, serial);
+      // A serial that SAP knows in any warehouse of the round is counted on its item, never as an exception
+      // (review 19.12; a second review found the same unit counted in warehouse 3 and reported in 01).
+      const known = this.db
+        .prepare(
+          `SELECT warehouse, item_code FROM snapshot_serials WHERE round_id=?
+             AND (serial = ? COLLATE NOCASE OR mnf_serial = ? COLLATE NOCASE) LIMIT 1`,
+        )
+        .get(roundId, serial, serial) as { warehouse: string; item_code: string } | undefined;
       if (known) {
-        throw new AppError('CONFLICT', `המס״ד ${serial} קיים ב-SAP בפריט ${known.item_code}. יש לספור אותו בפריט, לא כפריט חריג.`);
+        throw new AppError(
+          'CONFLICT',
+          `המס״ד ${serial} קיים ב-SAP בפריט ${known.item_code} (מחסן ${known.warehouse}). יש לספור אותו בפריט, לא כפריט חריג.`,
+        );
       }
+    }
+    const code = input.code?.trim();
+    if (code) {
+      const inSnap = this.db
+        .prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=? COLLATE NOCASE')
+        .get(roundId, ctx.warehouse, code);
+      if (inSnap) throw new AppError('CONFLICT', `הפריט ${code} קיים ב-SAP במחסן הזה. יש לספור אותו בפריט, לא כפריט חריג.`);
     }
     // Validate the photo before writing anything, so a bad image never leaves a half-saved item.
     const photo = input.photo ? decodePhoto(input.photo) : null;

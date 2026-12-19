@@ -220,8 +220,32 @@ export class LiveSapGateway implements SapGateway {
     req.input('t', sql.Int, transNum);
     const result = await req.query(`
       SELECT DISTINCT Warehouse, ItemCode FROM OINM WITH (NOLOCK)
-      WHERE TransNum > @t AND Warehouse IN (${inList})`);
+      WHERE TransNum > @t AND Warehouse IN (${inList}) AND (InQty <> 0 OR OutQty <> 0)`);
     return result.recordset.map((r: Record<string, unknown>) => ({ warehouse: String(r.Warehouse), itemCode: String(r.ItemCode) }));
+  }
+
+  async findCountingByReference(reference: string, since: string) {
+    // READ-ONLY (OINC = Inventory Counting header). Reference2 is what createInventoryCounting writes.
+    const req = await this.request();
+    req.input('r', sql.NVarChar(11), reference.slice(0, 11));
+    req.input('d', sql.Date, since);
+    const result = await req.query(`
+      SELECT TOP 1 DocEntry, DocNum, Status FROM OINC WITH (NOLOCK)
+      WHERE Ref2 = @r AND CreateDate >= @d ORDER BY DocEntry DESC`);
+    const r = result.recordset[0] as { DocEntry: number; DocNum: number; Status: string } | undefined;
+    return r ? { docEntry: Number(r.DocEntry), docNum: Number(r.DocNum), open: String(r.Status) !== 'C' } : null;
+  }
+
+  async findPostingForCounting(countingEntry: number) {
+    // READ-ONLY (OIQR/IQR1 = Inventory Posting). A posting line keeps the counting document it came from.
+    const req = await this.request();
+    req.input('e', sql.Int, countingEntry);
+    const result = await req.query(`
+      SELECT TOP 1 h.DocEntry, h.DocNum FROM OIQR h WITH (NOLOCK)
+      JOIN IQR1 l WITH (NOLOCK) ON l.DocEntry = h.DocEntry
+      WHERE l.BaseEntry = @e AND l.BaseType = 1470000065 ORDER BY h.DocEntry DESC`);
+    const r = result.recordset[0] as { DocEntry: number; DocNum: number } | undefined;
+    return r ? { docEntry: Number(r.DocEntry), docNum: Number(r.DocNum) } : null;
   }
 
   private async sl(method: string, path: string, body?: unknown, retry = true): Promise<unknown> {
@@ -284,7 +308,7 @@ export class LiveSapGateway implements SapGateway {
   async createInventoryCounting(input: InventoryCountingInput) {
     const doc = (await this.sl('POST', '/InventoryCountings', {
       CountDate: input.countDate,
-      Reference2: input.reference.slice(0, 11),
+      Reference2: (input.ref2 ?? input.reference).slice(0, 11),
       Remarks: input.reference,
       InventoryCountingLines: input.lines.map((l) => ({
         ItemCode: l.itemCode,

@@ -60,7 +60,7 @@ describe('blind count and no accidental zeroing', () => {
   });
 
   it('0 for a counted item, or any positive quantity, needs no extra confirmation', async () => {
-    expect((await call('admin', 'POST', `/api/rounds/${roundId}/approvals`, { warehouse: '15', itemCode: 'A1', qty: 0 })).status).toBe(200);
-    expect((await call('admin', 'POST', `/api/rounds/${roundId}/approvals`, { warehouse: '15', itemCode: 'A1', qty: 3 })).status).toBe(200);
+    expect((await call('admin', 'POST', `/api/rounds/${roundId}/approvals`, { warehouse: '15', itemCode: 'A1', qty: 0, note: 'לא נמצא במדף' })).status).toBe(200);
+    expect((await call('admin', 'POST', `/api/rounds/${roundId}/approvals`, { warehouse: '15', itemCode: 'A1', qty: 3, note: 'נספר שוב ידנית' })).status).toBe(200);
   });
 });

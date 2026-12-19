@@ -190,8 +190,8 @@ describe('recounts and approvals', () => {
   it('cancelling the only count removes an approved 0, so it never reaches SAP unconfirmed', async () => {
     const c = await count(k1, '1111', 3);
     await admin('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
-    expect((await aviad('POST', `/api/rounds/${roundId}/approvals`, { warehouse: '151', itemCode: '1111', qty: 0 })).status).toBe(200);
-    expect((await admin('POST', `/api/counts/${c.body.result.actionId}/cancel`, { reason: 'טעות' })).status).toBe(200);
+    expect((await aviad('POST', `/api/rounds/${roundId}/approvals`, { warehouse: '151', itemCode: '1111', qty: 0, note: 'לא נמצא במדף' })).status).toBe(200);
+    expect((await admin('POST', `/api/counts/${c.body.result.actionId}/cancel`, { reason: 'טעות הקלדה' })).status).toBe(200);
     const h = (await admin('GET', `/api/rounds/${roundId}/items/151/1111`)).body;
     expect(h.summary.approvedQty).toBeNull();
   });

@@ -36,6 +36,8 @@ export interface ReferenceItem {
 
 export interface InventoryCountingInput {
   reference: string;
+  /** Reference2 in SAP (max 11): the round's unique mark, used to find a document whose answer was lost */
+  ref2?: string;
   countDate: string; // YYYY-MM-DD
   lines: { itemCode: string; warehouse: string; countedQty: number }[];
 }
@@ -77,6 +79,13 @@ export interface SapGateway {
    */
   createItemFromReference?(itemCode: string): Promise<{ itemCode: string; itemName: string; created: boolean }>;
   createInventoryCounting(input: InventoryCountingInput): Promise<{ docEntry: number; docNum: number }>;
+  /**
+   * READ-ONLY: a counting document with this reference (Reference2) created on or after `since` (YYYY-MM-DD),
+   * newest first; null if none. Used before every send, so a send whose answer was lost is never repeated.
+   */
+  findCountingByReference(reference: string, since: string): Promise<{ docEntry: number; docNum: number; open: boolean } | null>;
+  /** READ-ONLY: an inventory posting made from this counting document, or null. */
+  findPostingForCounting(countingEntry: number): Promise<{ docEntry: number; docNum: number } | null>;
   /** READ-ONLY: the counting document as it is in SAP now, with serial/batch management per line. */
   getInventoryCounting(docEntry: number): Promise<CountingDoc>;
   /**

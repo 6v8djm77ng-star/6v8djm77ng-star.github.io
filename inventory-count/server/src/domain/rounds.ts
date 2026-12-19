@@ -28,6 +28,8 @@ export interface Round {
   sapManualLines: ManualLine[];
   /** Counted items that moved in SAP after the snapshot: kept out of the automatic update, handled by hand (Izik 19.12). */
   sapMovedLines: MovedLine[];
+  /** A send to SAP whose outcome is unknown (the answer was lost). Cleared once SAP was checked. */
+  sapSendAttemptedAt: string | null;
 }
 
 export interface MovedLine {
@@ -88,6 +90,7 @@ interface RoundRow {
   sap_posted_by_name: string | null;
   sap_manual_lines: string | null;
   sap_moved_lines: string | null;
+  sap_send_attempted_at: string | null;
 }
 
 const ROUND_SELECT = `SELECT r.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name,
@@ -177,6 +180,7 @@ export class RoundService {
       sapPostedBy: r.sap_posted_by_name,
       sapManualLines: r.sap_manual_lines ? (JSON.parse(r.sap_manual_lines) as ManualLine[]) : [],
       sapMovedLines: r.sap_moved_lines ? (JSON.parse(r.sap_moved_lines) as MovedLine[]) : [],
+      sapSendAttemptedAt: r.sap_send_attempted_at,
     };
   }
 
@@ -393,6 +397,11 @@ export class RoundService {
     if (round.status === 'closed' && round.sapSentAt) {
       throw new AppError('CONFLICT', 'הסבב כבר נשלח ל-SAP ולא ניתן לפתוח אותו מחדש');
     }
+    if (round.status === 'closed' && round.sapSendAttemptedAt) {
+      // second review 19.12: a send whose answer was lost may have created a document. Ask SAP before reopening.
+      const doc = await this.adoptSentDocument(actor, round);
+      if (doc) throw new AppError('CONFLICT', `נמצא ב-SAP מסמך ספירה ${doc.docNum} של הסבב הזה. הסבב לא ייפתח מחדש.`);
+    }
     let freeze: Awaited<ReturnType<RoundService['freezeCheck']>> | undefined;
     if (next === 'closed') {
       freeze = await this.freezeCheck(roundId);
@@ -416,6 +425,12 @@ export class RoundService {
         )
         .run(next, next, next, actor.id, roundId, round.status);
       if (info.changes !== 1) throw new AppError('CONFLICT', 'מצב הסבב השתנה בינתיים. רעננו את המסך ונסו שוב.');
+      if (round.status === 'review' && next === 'open') {
+        // second review 19.12: an open recount request left behind made normal counts of other zones into recounts
+        this.db
+          .prepare("UPDATE recount_requests SET status='done' WHERE round_id=? AND status='open'")
+          .run(roundId);
+      }
     })();
     audit(this.db, actor.id, 'round.status', 'round', roundId, {
       from: round.status,
@@ -596,6 +611,52 @@ export class RoundService {
    * Izik 19.12: an item that moved in SAP after the snapshot (sale, receipt, transfer) is NOT sent - its count no
    * longer describes SAP's stock. It is listed for Maly to handle by hand.
    */
+  /**
+   * READ-ONLY on SAP: is there already a counting document of this round (one whose answer was lost)? If so it is
+   * recorded on the round as sent, exactly as if the answer had arrived. Only asked once a send was attempted.
+   */
+  private async adoptSentDocument(actor: User, round: Round) {
+    if (!round.sapSendAttemptedAt) return null;
+    let doc;
+    try {
+      doc = await this.sap.findCountingByReference(sapReference(round.id), round.createdAt.slice(0, 10));
+    } catch (e) {
+      throw new AppError('SAP_ERROR', 'לא ניתן לבדוק ב-SAP אם מסמך הספירה של הסבב כבר נוצר. לא נשלח דבר.', String(e));
+    }
+    if (!doc) {
+      this.db.prepare('UPDATE rounds SET sap_send_attempted_at=NULL WHERE id=?').run(round.id);
+      return null;
+    }
+    this.db
+      .prepare(
+        `UPDATE rounds SET sap_doc_entry=?, sap_doc_num=?, sap_sent_by=?, sap_send_attempted_at=NULL,
+           sap_sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND sap_sent_at IS NULL`,
+      )
+      .run(doc.docEntry, doc.docNum, actor.id, round.id);
+    audit(this.db, actor.id, 'round.sap_sent_adopted', 'round', round.id, doc);
+    return { docEntry: doc.docEntry, docNum: doc.docNum };
+  }
+
+  /** READ-ONLY on SAP: a posting already made from this round's counting document (answer lost) is recorded. */
+  private async adoptPosting(actor: User, round: Round) {
+    if (!round.sapDocEntry) return null;
+    let p;
+    try {
+      p = await this.sap.findPostingForCounting(round.sapDocEntry);
+    } catch (e) {
+      throw new AppError('SAP_ERROR', 'לא ניתן לבדוק ב-SAP אם המלאי כבר עודכן ממסמך הספירה. לא עודכן דבר.', String(e));
+    }
+    if (!p) return null;
+    this.db
+      .prepare(
+        `UPDATE rounds SET sap_posting_entry=?, sap_posting_num=?, sap_posted_by=?,
+           sap_posted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND sap_posted_at IS NULL`,
+      )
+      .run(p.docEntry, p.docNum, actor.id, round.id);
+    audit(this.db, actor.id, 'round.sap_posted_adopted', 'round', round.id, p);
+    return p;
+  }
+
   async sendToSap(actor: User, roundId: number) {
     this.assertPoster(actor);
     return this.exclusive(roundId, async () => {
@@ -615,25 +676,31 @@ export class RoundService {
       if (lines.length === 0) {
         throw new AppError('VALIDATION', 'כל הפריטים שנספרו זזו ב-SAP אחרי הספירה. אין מה לשלוח אוטומטית - יש לטפל בהם ידנית.');
       }
+      // second review 19.12: a send whose answer was lost (timeout, restart) created the document anyway, and the
+      // retry created a second one. SAP is asked first; a document of this round is taken over, never repeated.
+      const existing = await this.adoptSentDocument(actor, round);
+      if (existing) return { ...existing, lines: lines.length, moved: movedLines.length, adopted: true };
+      this.db.prepare("UPDATE rounds SET sap_send_attempted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").run(roundId);
       let doc;
       try {
         doc = await this.sap.createInventoryCounting({
           reference: `ספירה #${round.id} ${round.name}`.slice(0, 250),
-          countDate: new Date().toISOString().slice(0, 10),
+          ref2: sapReference(round.id),
+          countDate: localDate(),
           lines: lines.map((l) => ({ itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty })),
         });
       } catch (e) {
         audit(this.db, actor.id, 'round.sap_send_failed', 'round', roundId, { error: String(e) });
         throw new AppError(
           'SAP_ERROR',
-          `יצירת מסמך הספירה ב-SAP נכשלה או שהתשובה לא הגיעה. לפני ניסיון נוסף יש לבדוק ב-SAP שאין מסמך ספירת מלאי פתוח עם ההפניה "ספירה #${round.id}".`,
+          'יצירת מסמך הספירה ב-SAP נכשלה או שהתשובה לא הגיעה. בניסיון הבא המערכת תבדוק קודם ב-SAP אם המסמך כבר נוצר, ולא תיצור מסמך שני.',
           String(e),
         );
       }
       this.db
         .prepare(
           `UPDATE rounds SET sap_doc_entry=?, sap_doc_num=?, sap_sent_by=?, sap_moved_lines=?,
-             sap_sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`,
+             sap_sent_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), sap_send_attempted_at=NULL WHERE id=?`,
         )
         .run(doc.docEntry, doc.docNum, actor.id, JSON.stringify(movedLines), roundId);
       audit(this.db, actor.id, 'round.sap_sent', 'round', roundId, { ...doc, lines: lines.length, moved: movedLines.length });
@@ -692,6 +759,9 @@ export class RoundService {
       const round = this.get(roundId);
       if (!round.sapDocEntry) throw new AppError('VALIDATION', 'יש להעביר קודם את הספירה ל-SAP');
       if (round.sapPostedAt) throw new AppError('CONFLICT', `המלאי כבר עודכן ב-SAP (מסמך ${round.sapPostingNum})`);
+      // second review 19.12: a posting whose answer was lost changed stock anyway. Ask SAP first and record it.
+      const done = await this.adoptPosting(actor, round);
+      if (done) return { ...done, lines: 0, manual: 0, moved: 0, adopted: true };
       const preview = await this.postingPreview(actor, roundId);
       if (!preview.open) throw new AppError('CONFLICT', `מסמך הספירה ${preview.docNum} כבר סגור ב-SAP`);
       if (preview.post.length === 0) {
@@ -701,15 +771,17 @@ export class RoundService {
       try {
         doc = await this.sap.createInventoryPosting({
           countingEntry: round.sapDocEntry,
-          countDate: new Date().toISOString().slice(0, 10),
+          countDate: localDate(),
           remarks: `עדכון ספירה #${round.id} ${round.name}`,
           lines: preview.post.map((l) => ({ lineNum: l.lineNum, itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty })),
         });
       } catch (e) {
         audit(this.db, actor.id, 'round.sap_post_failed', 'round', roundId, { error: String(e) });
+        const after = await this.adoptPosting(actor, round).catch(() => null);
+        if (after) return { ...after, lines: preview.post.length, manual: 0, moved: 0, adopted: true };
         throw new AppError(
           'SAP_ERROR',
-          `עדכון המלאי ב-SAP נכשל או שהתשובה לא הגיעה. לפני ניסיון נוסף יש לבדוק ב-SAP אם נוצר עדכון מלאי ממסמך הספירה ${round.sapDocNum}.`,
+          `עדכון המלאי ב-SAP נכשל או שהתשובה לא הגיעה. בניסיון הבא המערכת תבדוק קודם ב-SAP אם נוצר עדכון מלאי ממסמך הספירה ${round.sapDocNum}.`,
           String(e),
         );
       }
@@ -738,6 +810,16 @@ export class RoundService {
       return { ...doc, lines: preview.post.length, manual: manual.length, moved: movedAtPost.length };
     });
   }
+}
+
+/** The round's mark in SAP (Reference2, 11 characters at most): unique per round, so a lost send can be found. */
+export function sapReference(roundId: number) {
+  return `IC#${roundId}`;
+}
+
+/** Today in Israel (the count date in SAP); toISOString() gave yesterday between midnight and 02:00/03:00. */
+export function localDate(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(d);
 }
 
 export const STATUS_HE: Record<RoundStatus, string> = {

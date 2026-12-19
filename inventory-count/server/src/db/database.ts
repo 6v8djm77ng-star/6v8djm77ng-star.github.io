@@ -219,6 +219,13 @@ const migrations: string[] = [
   `
   ALTER TABLE rounds ADD COLUMN sap_moved_lines TEXT;
   `,
+  // v9 (19.12, second review): a send to SAP whose answer was lost is remembered, so the round is not reopened or
+  // sent again before SAP is checked; the audit log cannot be changed or deleted, only added to.
+  `
+  ALTER TABLE rounds ADD COLUMN sap_send_attempted_at TEXT;
+  CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+  CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

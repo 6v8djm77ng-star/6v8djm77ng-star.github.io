@@ -383,6 +383,17 @@ async function stageCount() {
     check(`item ${n}: counted in two zones by two counters`, ok200(r1) && ok200(r2), why(ok200(r1) ? r2 : r1));
     plan(n, 'split over two zones', it(n).q);
   }
+  {
+    // second review 19.12: counter2 must not be able to wipe counter1's units with a correction
+    const n = [40, 41, 42].find((k) => Math.floor(it(k).q / 2) > 0);
+    if (n !== undefined) {
+      // counter2 counted q - floor(q/2) of it; one more than that would come out of counter1's units
+      const wipe = await count(c2, it(n).code, -(it(n).q - Math.floor(it(n).q / 2) + 1), { correction: true, note: 'מחיקת ספירה של אחר' });
+      check("mistake: counter2 cannot take counter1's units away with a correction", wipe.status === 400, why(wipe));
+    }
+    const blindTotal = await count(c2, it(41).code, 0);
+    check("counter2's answer shows only his own units, not counter1's", blindTotal.body.result?.totalCounted === it(41).q - Math.floor(it(41).q / 2), why(blindTotal));
+  }
   // counter mistakes
   section('counter mistakes');
   {
@@ -554,9 +565,13 @@ async function stageCount() {
   const a21 = await aviad.post(`/api/rounds/${roundId}/approvals`, { warehouse, itemCode: it(21).code, qty: it(21).q, note: 'לפי ספירה חוזרת' });
   check('item 21 approved by the recount', ok200(a21), why(a21));
   plan(21, 'over count, recount, approved', it(21).q);
+  const undoDecided = await c3.post(`/api/counts/${rec20.body.result?.actionId}/cancel`, { reason: 'רוצה לשנות' });
+  check('mistake: counter3 cannot cancel his recount after Aviad approved it', undoDecided.status >= 400, why(undoDecided));
 
-  const typo = await aviad.post(`/api/rounds/${roundId}/approvals`, { warehouse, itemCode: it(30).code, qty: 9999 });
-  check('mistake: Aviad approves 9999 by mistake (allowed, it is his decision)', ok200(typo), why(typo));
+  const silent = await aviad.post(`/api/rounds/${roundId}/approvals`, { warehouse, itemCode: it(30).code, qty: 9999 });
+  check('mistake: approving a quantity other than the count with no explanation is refused', silent.status === 400, why(silent));
+  const typo = await aviad.post(`/api/rounds/${roundId}/approvals`, { warehouse, itemCode: it(30).code, qty: 9999, note: 'אישור בטעות' });
+  check('mistake: Aviad approves 9999 by mistake, with a note (allowed, it is his decision)', ok200(typo), why(typo));
   const revoke = await aviad.post(`/api/rounds/${roundId}/approvals/revoke`, { warehouse, itemCode: it(30).code });
   check('Aviad revokes the wrong approval', ok200(revoke), why(revoke));
   const afterRevoke = (await moti.get(`/api/rounds/${roundId}/items/${encodeURIComponent(warehouse)}/${encodeURIComponent(it(30).code)}`)).body;

@@ -68,7 +68,9 @@ export async function buildApp(opts: {
   const app = Fastify({
     logger: opts.logger ? { level: 'info', redact: ['req.headers.cookie', 'req.body.pin'] } : false,
     bodyLimit: 1024 * 1024,
-    trustProxy: true,
+    // only the local proxy (Tailscale serve) may say who the client is; anyone else sending X-Forwarded-For is ignored
+    // (second review 19.12: a forged header reset the login lockout)
+    trustProxy: ['127.0.0.1', '::1'],
   });
   await app.register(cookie);
   app.decorateRequest('user', null);
