@@ -79,6 +79,9 @@ if ($Step -eq 'install') {
   Remove-Item $zip
   & "$Bin\postgres.exe" --version
   foreach ($s in 'postgres','crm_app') { if (-not (Test-Path "$Sec\$s.pw")) { [IO.File]::WriteAllText("$Sec\$s.pw", (New-Secret)) } }
+  # initdb runs without the Administrators group: pre-create the data dir for this user + the service account.
+  New-Item -ItemType Directory -Force $Data | Out-Null
+  icacls $Data /grant "$($env:USERDOMAIN)\$($env:USERNAME):(OI)(CI)F" 'NT AUTHORITY\NetworkService:(OI)(CI)F' | Out-Null
   & "$Bin\initdb.exe" -D $Data -U postgres --pwfile="$Sec\postgres.pw" -A scram-sha-256 -E UTF8 --locale=C | Out-Null
   if ($LASTEXITCODE) { throw 'initdb failed' }
   Add-Content "$Data\postgresql.conf" "`r`nlisten_addresses = '127.0.0.1'`r`nport = $Port`r`n" -Encoding ascii
