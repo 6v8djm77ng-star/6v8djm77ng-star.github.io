@@ -146,17 +146,17 @@ export class MockSapGateway implements SapGateway {
         const row = this.rows.find((r) => r.itemCode === l.itemCode && r.warehouse === l.warehouse);
         const inWhsQty = this.journalQty.get(`${l.warehouse}|${l.itemCode}`) ?? row?.onHand ?? 0;
         const price = this.noPrice.has(`${l.warehouse}|${l.itemCode}`) ? 0 : 10;
-        return { lineNum, ...l, inWhsQty, variance: l.countedQty - inWhsQty, managed: !!row?.serials?.length, price };
+        return { lineNum, ...l, inWhsQty, variance: l.countedQty - inWhsQty, managed: !!row?.serials?.length, price, fallbackPrice: 7 };
       }),
     };
   }
 
-  readonly postings: { countingEntry: number; docEntry: number; lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[] }[] = [];
+  readonly postings: { countingEntry: number; docEntry: number; lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[] }[] = [];
   async createInventoryPosting(input: {
     countingEntry: number;
     countDate: string;
     remarks: string;
-    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[];
   }) {
     const docEntry = ++this.docEntry;
     this.postings.push({ countingEntry: input.countingEntry, docEntry, lines: input.lines });

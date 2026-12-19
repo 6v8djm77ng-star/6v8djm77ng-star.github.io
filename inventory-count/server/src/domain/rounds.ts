@@ -739,7 +739,12 @@ export class RoundService {
     const manual = rest.filter((l) => l.managed && l.variance !== 0);
     // TEST_OIG 19.12: SAP refuses the whole posting when one line has a variance and no positive price to value it
     // ("234000027 Specify a price that is positive"). Valuing such stock is an accounting decision: left for Maly.
-    const noPrice = rest.filter((l) => !(l.managed && l.variance !== 0) && l.variance !== 0 && l.price !== undefined && !(l.price > 0));
+    // A line with NO variance and no evaluated price is refused too; it changes no stock value, so it is posted at the
+    // last purchase price. Only when there is none either is it left out.
+    const priceless = (l: (typeof doc.lines)[number]) => l.price !== undefined && !(l.price > 0);
+    const noPrice = rest.filter(
+      (l) => !(l.managed && l.variance !== 0) && priceless(l) && (l.variance !== 0 || !((l.fallbackPrice ?? 0) > 0)),
+    );
     const post = rest.filter((l) => !(l.managed && l.variance !== 0) && !noPrice.includes(l));
     const withName = (l: (typeof doc.lines)[number]) => {
       const s = snapOf(l);
@@ -793,7 +798,14 @@ export class RoundService {
           countingEntry: round.sapDocEntry,
           countDate: localDate(),
           remarks: `עדכון ספירה #${round.id} ${round.name}`,
-          lines: preview.post.map((l) => ({ lineNum: l.lineNum, itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty })),
+          lines: preview.post.map((l) => ({
+            lineNum: l.lineNum,
+            itemCode: l.itemCode,
+            warehouse: l.warehouse,
+            countedQty: l.countedQty,
+            // neutral price only for a no-variance line SAP has no evaluated price for (see noPrice above)
+            ...(l.variance === 0 && l.price !== undefined && !(l.price > 0) ? { price: l.fallbackPrice } : {}),
+          })),
         });
       } catch (e) {
         audit(this.db, actor.id, 'round.sap_post_failed', 'round', roundId, { error: String(e) });

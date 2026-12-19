@@ -340,6 +340,7 @@ export class LiveSapGateway implements SapGateway {
     // READ-ONLY: which items need serials/batches to post a variance.
     const managed = new Set<string>();
     const lastEvaluated = new Map<string, number>();
+    const lastPurchase = new Map<string, number>();
     const byLastEvaluated = (await this.postingPriceSource()) === 'ippsLastEvaluatedPrice';
     const codes = [...new Set(lines.map((l) => l.ItemCode))];
     for (let i = 0; i < codes.length; i += 500) {
@@ -347,12 +348,13 @@ export class LiveSapGateway implements SapGateway {
       const chunk = codes.slice(i, i + 500);
       chunk.forEach((c, j) => req.input(`c${j}`, sql.NVarChar(50), c));
       const res = await req.query(
-        `SELECT ItemCode, CASE WHEN ManSerNum = 'Y' OR ManBtchNum = 'Y' THEN 1 ELSE 0 END AS Managed, ISNULL(LstEvlPric, 0) AS LstEvlPric
+        `SELECT ItemCode, CASE WHEN ManSerNum = 'Y' OR ManBtchNum = 'Y' THEN 1 ELSE 0 END AS Managed, ISNULL(LstEvlPric, 0) AS LstEvlPric, ISNULL(LastPurPrc, 0) AS LastPurPrc
            FROM OITM WITH (NOLOCK) WHERE ItemCode IN (${chunk.map((_, j) => `@c${j}`).join(',')})`,
       );
-      for (const r of res.recordset as { ItemCode: string; Managed: number; LstEvlPric: number }[]) {
+      for (const r of res.recordset as { ItemCode: string; Managed: number; LstEvlPric: number; LastPurPrc: number }[]) {
         if (r.Managed) managed.add(String(r.ItemCode));
         lastEvaluated.set(String(r.ItemCode), Number(r.LstEvlPric));
+        lastPurchase.set(String(r.ItemCode), Number(r.LastPurPrc));
       }
     }
     return {
@@ -367,7 +369,7 @@ export class LiveSapGateway implements SapGateway {
         inWhsQty: Number(l.InWarehouseQuantity ?? 0),
         variance: Number(l.Variance ?? 0),
         managed: managed.has(l.ItemCode),
-        ...(byLastEvaluated ? { price: lastEvaluated.get(l.ItemCode) ?? 0 } : {}),
+        ...(byLastEvaluated ? { price: lastEvaluated.get(l.ItemCode) ?? 0, fallbackPrice: lastPurchase.get(l.ItemCode) ?? 0 } : {}),
       })),
     };
   }
@@ -376,7 +378,7 @@ export class LiveSapGateway implements SapGateway {
     countingEntry: number;
     countDate: string;
     remarks: string;
-    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[];
   }) {
     const priceSource = await this.postingPriceSource();
     // TEST_OIG 19.12: "1470000405 [InventoryPostingLines.CountDate]" - the posting's count date/time may not be earlier
@@ -401,6 +403,7 @@ export class LiveSapGateway implements SapGateway {
         BaseType: 1470000065, // Inventory Counting
         BaseEntry: input.countingEntry,
         BaseLine: l.lineNum,
+        ...(l.price !== undefined && l.price > 0 ? { Price: l.price } : {}),
         ...when,
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };

@@ -55,6 +55,9 @@ export interface CountingDocLine {
   /** The price SAP will value the posting line at, when known (last evaluated price). SAP refuses a line with a
    * variance and no positive price ("234000027 Specify a price that is positive"). */
   price?: number;
+  /** Last purchase price: used ONLY for a line with no variance and no evaluated price (TEST_OIG 19.12: SAP refuses
+   * such a line too). A line without a variance changes no stock value, so any positive price is neutral. */
+  fallbackPrice?: number;
 }
 
 export interface CountingDoc {
@@ -99,7 +102,7 @@ export interface SapGateway {
     countingEntry: number;
     countDate: string;
     remarks: string;
-    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[];
   }): Promise<{ docEntry: number; docNum: number }>;
   close(): Promise<void>;
 }

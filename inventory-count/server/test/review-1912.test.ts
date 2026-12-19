@@ -210,6 +210,21 @@ describe('items with no price in SAP (TEST_OIG 19.12)', () => {
     const round = (await admin('GET', `/api/rounds/${roundId}`)).body.round;
     expect(round.sapManualLines).toMatchObject([{ itemCode: '1111', reason: 'noprice' }]);
   });
+
+  it('a line with no variance and no evaluated price is posted at the neutral last purchase price', async () => {
+    const snapOig = sap.rows.find((r) => r.itemCode === 'OIG-1000' && r.warehouse === '151')!.onHand;
+    await count(k1, '1111', 30);
+    await count(k1, 'OIG-1000', snapOig); // no variance
+    await closeRound();
+    sap.noPrice.add('151|OIG-1000');
+    expect((await maly('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    const pv = (await maly('GET', `/api/rounds/${roundId}/posting-preview`)).body;
+    expect(pv.noPrice).toEqual([]);
+    expect((await maly('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' })).status).toBe(200);
+    const lines = sap.postings[0]!.lines;
+    expect(lines.find((l) => l.itemCode === 'OIG-1000')!.price).toBe(7);
+    expect(lines.find((l) => l.itemCode === '1111')!.price).toBeUndefined();
+  });
 });
 
 describe('recounts and approvals', () => {
