@@ -52,6 +52,10 @@ export function UsersPage({ me }: { me: User }) {
     create.mutate();
   };
   const err = create.error ?? update.error;
+  // Izik 19.12: only his admin user and Moti manage users. The SAP-authorised user's PIN is changed only by her
+  // (own PIN screen) or on the server; another user admin's PIN is not changed from here either.
+  const admin = me.canManageUsers;
+  const locked = (u: User) => !admin || u.id === me.id || u.canPostSap || (u.canManageUsers && u.id !== me.id);
 
   return (
     <Stack spacing={2.5}>
@@ -59,7 +63,9 @@ export function UsersPage({ me }: { me: User }) {
       {flash && <Alert severity="success" onClose={() => setFlash(null)}>{flash}</Alert>}
       {err && <Alert severity="error">{err instanceof ApiError ? err.message : 'הפעולה נכשלה'}</Alert>}
 
-      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: '360px minmax(0,1fr)' }, alignItems: 'start' }}>
+      {!admin && <Alert severity="info">רק איציק ומוטי מוסיפים משתמשים ומשנים קודים. את הקוד שלך מחליפים בלחיצה על השם שלך למעלה.</Alert>}
+      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: admin ? '360px minmax(0,1fr)' : '1fr' }, alignItems: 'start' }}>
+        {admin && (
         <Section title="משתמש חדש">
           <Stack component="form" spacing={2} sx={{ p: 2 }} onSubmit={submit}>
             <TextField label="שם לתצוגה" required value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />
@@ -76,7 +82,7 @@ export function UsersPage({ me }: { me: User }) {
               <MenuItem value="manager">מנהל</MenuItem>
             </TextField>
             <TextField
-              label="קוד אישי (4–8 ספרות)"
+              label={form.role === 'manager' ? 'קוד אישי (6–8 ספרות)' : 'קוד אישי (4–8 ספרות)'}
               required
               value={form.pin}
               onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })}
@@ -87,6 +93,7 @@ export function UsersPage({ me }: { me: User }) {
             </Button>
           </Stack>
         </Section>
+        )}
 
         <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
           {users.isLoading ? (
@@ -115,7 +122,7 @@ export function UsersPage({ me }: { me: User }) {
                           select
                           size="small"
                           value={u.role}
-                          disabled={u.id === me.id}
+                          disabled={locked(u)}
                           onChange={(e) => update.mutate({ id: u.id, body: { role: e.target.value as Role } })}
                           inputProps={{ 'aria-label': `תפקיד ${u.displayName}` }}
                         >
@@ -126,13 +133,17 @@ export function UsersPage({ me }: { me: User }) {
                       <TableCell>
                         <Switch
                           checked={u.active}
-                          disabled={u.id === me.id}
+                          disabled={!admin || u.id === me.id || (u.canManageUsers && u.id !== me.id)}
                           onChange={(e) => update.mutate({ id: u.id, body: { active: e.target.checked } })}
                           inputProps={{ 'aria-label': `${u.displayName} פעיל` }}
                         />
                       </TableCell>
                       <TableCell>
-                        {pinFor?.id === u.id ? (
+                        {locked(u) ? (
+                          <Typography variant="body2" sx={{ color: tokens.inkMuted }}>
+                            {u.id === me.id ? 'בלחיצה על השם שלך למעלה' : u.canPostSap ? 'רק היא או בשרת' : admin ? 'רק הוא עצמו' : '—'}
+                          </Typography>
+                        ) : pinFor?.id === u.id ? (
                           <Stack direction="row" spacing={1}>
                             <TextField
                               size="small"

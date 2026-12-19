@@ -41,6 +41,7 @@ const services = createServices(db, sap, {
   // 18.12 (Izik): only Maly creates item masters in SAP, by hand. The app never does, whatever SAP_ALLOW_ITEM_CREATE says.
   allowItemCreate: false,
   sapPosters: cfg.SAP_POSTERS,
+  userAdmins: cfg.USER_ADMINS,
   allowPosting: cfg.SAP_ALLOW_POSTING,
 });
 
@@ -53,6 +54,7 @@ const app = await buildApp({
   sapMode: cfg.SAP_MODE,
   companyName: cfg.COMPANY_NAME || undefined,
   companyKey: cfg.COMPANY_KEY || undefined,
+  sapDatabases: cfg.SAP_MODE === 'live' ? { sql: cfg.SAP_SQL_DATABASE, serviceLayer: cfg.SL_COMPANY_DB } : undefined,
   companies: parseCompanyLinks(cfg.COMPANY_LINKS),
   cookieSecure: cfg.COOKIE_SECURE,
   cookieName: cfg.SESSION_COOKIE || undefined,

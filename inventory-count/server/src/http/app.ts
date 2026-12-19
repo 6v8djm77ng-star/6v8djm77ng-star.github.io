@@ -37,9 +37,9 @@ export interface Services {
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter; labelDefaultPrinter?: string },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; userAdmins?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter; labelDefaultPrinter?: string },
 ): Services {
-  const users = new UserService(db, cfg.sapPosters);
+  const users = new UserService(db, cfg.sapPosters, cfg.userAdmins);
   const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
@@ -55,6 +55,8 @@ export async function buildApp(opts: {
   /** Company switcher (public: shown on the login screen too). */
   companyKey?: string;
   companies?: CompanyLink[];
+  /** SAP databases this instance reads and writes (managers only): lets a test tool prove it talks to TEST_OIG. */
+  sapDatabases?: { sql?: string; serviceLayer?: string };
   cookieSecure: boolean;
   /** Session cookie name. Instances on the same host need different names: browsers share cookies across ports. */
   cookieName?: string;
@@ -114,7 +116,7 @@ export async function buildApp(opts: {
     companies: opts.companies ?? [],
     time: new Date().toISOString(),
   }));
-  app.get('/api/meta', anyUser, async () => ({ warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
+  app.get('/api/meta', anyUser, async (req) => ({ ...(u(req).role === 'manager' && opts.sapDatabases ? { sapDatabases: opts.sapDatabases } : {}), warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
 
   // ---------- labels (lab engine, print only) ----------
   app.get('/api/labels/printers', manager, async () => ({ printers: await s.labels.printers() }));
@@ -136,7 +138,7 @@ export async function buildApp(opts: {
   // ---------- auth ----------
   app.post('/api/auth/login', async (req, reply) => {
     const body = z.object({ username: z.string().min(1).max(64), pin: z.string().min(1).max(16) }).parse(req.body);
-    const { token, user, expires } = await s.users.login(body.username, body.pin);
+    const { token, user, expires } = await s.users.login(body.username, body.pin, req.ip);
     reply.setCookie(COOKIE, token, {
       path: '/',
       httpOnly: true,
@@ -152,6 +154,10 @@ export async function buildApp(opts: {
     return { ok: true };
   });
   app.get('/api/auth/me', anyUser, async (req) => ({ user: u(req) }));
+  app.post('/api/auth/pin', anyUser, async (req) => {
+    const body = z.object({ currentPin: z.string().min(1).max(16), newPin: z.string().min(1).max(16) }).parse(req.body);
+    return s.users.changeOwnPin(u(req), body.currentPin, body.newPin);
+  });
 
   // ---------- counter ----------
   app.get('/api/my/assignment', anyUser, async (req) => {
@@ -246,7 +252,8 @@ export async function buildApp(opts: {
   app.post('/api/rounds/:id/status', manager, async (req) => {
     const body = z
       .object({
-        status: z.enum(['open', 'paused', 'review', 'closed']),
+        // 'closed' only through POST /close, which runs every check (review 19.12)
+        status: z.enum(['open', 'paused', 'review']),
         acknowledgeMovements: z.boolean().optional(),
         note: z.string().max(500).optional(),
       })
@@ -367,11 +374,11 @@ export async function buildApp(opts: {
     role: z.enum(['counter', 'manager']),
     pin: z.string(),
   });
-  app.post('/api/users', manager, async (req) => ({ user: await s.users.create(u(req).id, userBody.parse(req.body)) }));
+  app.post('/api/users', manager, async (req) => ({ user: await s.users.create(u(req), userBody.parse(req.body)) }));
   app.patch('/api/users/:userId', manager, async (req) => {
     const id = z.coerce.number().int().parse((req.params as { userId: string }).userId);
     const body = userBody.omit({ username: true }).partial().extend({ active: z.boolean().optional() }).parse(req.body);
-    return { user: await s.users.update(u(req).id, id, body) };
+    return { user: await s.users.update(u(req), id, body) };
   });
 
   // ---------- SPA ----------

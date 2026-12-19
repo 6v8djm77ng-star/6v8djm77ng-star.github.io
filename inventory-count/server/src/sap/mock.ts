@@ -94,6 +94,12 @@ export class MockSapGateway implements SapGateway {
     return this.movements.filter((m) => m.transNum > transNum && warehouses.includes(m.warehouse));
   }
 
+  async getMovedItemsSince(warehouses: string[], transNum: number) {
+    const seen = new Map<string, { warehouse: string; itemCode: string }>();
+    for (const m of await this.getMovementsSince(warehouses, transNum)) seen.set(`${m.warehouse}|${m.itemCode}`, { warehouse: m.warehouse, itemCode: m.itemCode });
+    return [...seen.values()];
+  }
+
   async lookupReference(code: string) {
     const c = code.trim().toLowerCase();
     const bySerial = this.referenceItems.find((r) => r.serial?.toLowerCase() === c);

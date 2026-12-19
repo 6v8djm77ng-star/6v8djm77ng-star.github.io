@@ -14,8 +14,11 @@
  */
 import { randomUUID, randomInt } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import sql from 'mssql';
 import { loadDotEnv } from '../env.js';
+import { openDatabase } from '../db/database.js';
+import { UserService } from '../domain/users.js';
 
 loadDotEnv();
 const env = process.env;
@@ -25,7 +28,13 @@ const arg = (n: string) => {
   const i = process.argv.indexOf(`--${n}`);
   return i > 0 ? process.argv[i + 1] : undefined;
 };
-const BASE = arg('url') ?? `http://127.0.0.1:${env.PORT ?? '8080'}`;
+// Always this instance's own port: never a --url, so the trial cannot be pointed at another company's instance.
+if (!env.PORT) {
+  console.log('STOP  PORT missing in .env. Nothing was done.');
+  process.exit(2);
+}
+const BASE = `http://127.0.0.1:${env.PORT}`;
+const TRIAL_PREFIX = 'בדיקת קצה לקצה';
 const STATE = 'logs/e2e-state.json';
 const LIVE = env.SAP_MODE === 'live';
 const TEST_DB = 'TEST_OIG';
@@ -54,6 +63,50 @@ function assertTestCompany() {
     console.log(`STOP  this instance is not set to ${TEST_DB} (SAP_SQL_DATABASE / SL_COMPANY_DB). Nothing was done.`);
     process.exit(2);
   }
+}
+
+/**
+ * The server this driver talks to must itself be the TEST_OIG instance (review 19.12): checked through the API,
+ * not just this folder's .env. In mock mode the server must be in mock mode.
+ */
+async function assertServerIsTest(manager: Client) {
+  const health = await new Client('x').get('/api/health');
+  const meta = await manager.get('/api/meta');
+  if (!LIVE) {
+    if (health.body?.sapMode !== 'mock') stop('this folder is in mock mode but the server on this port is not');
+    return;
+  }
+  const dbs = meta.body?.sapDatabases ?? {};
+  if (health.body?.sapMode !== 'live' || String(dbs.sql).toUpperCase() !== TEST_DB || String(dbs.serviceLayer).toUpperCase() !== TEST_DB) {
+    stop(`the server on port ${env.PORT} is not the ${TEST_DB} instance (it reports ${JSON.stringify(dbs)})`);
+  }
+}
+function stop(why: string): never {
+  console.log(`STOP  ${why}. Nothing more was done.`);
+  process.exit(2);
+}
+
+/** Trial users are set on the server itself (like set-pin.js): the screens refuse resetting Maly or Moti, on purpose. */
+async function setTrialUsers(people: { username: string; displayName: string; role: 'manager' | 'counter' }[]) {
+  const db = openDatabase(resolve(env.DB_PATH ?? './data/inventory.db'));
+  const posters = (env.SAP_POSTERS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  const admins = (env.USER_ADMINS ?? 'admin,moti').split(',').map((x) => x.trim()).filter(Boolean);
+  const users = new UserService(db, posters, admins);
+  const pins: Record<string, string> = {};
+  const ids: Record<string, number> = {};
+  try {
+    for (const p of people) {
+      pins[p.username] = pin();
+      const have = users.list().find((u) => u.username.toLowerCase() === p.username);
+      const u = have
+        ? await users.update(null, have.id, { pin: pins[p.username], role: p.role, active: true, displayName: p.displayName })
+        : await users.create(null, { ...p, pin: pins[p.username]! });
+      ids[p.username] = u.id;
+    }
+  } finally {
+    db.close();
+  }
+  return { pins, ids };
 }
 
 async function sqlPool() {
@@ -126,6 +179,8 @@ interface State {
   stage1At: string;
   sentDoc?: number;
   postedDoc?: number;
+  /** items that moved in SAP during the trial: kept out of the update by the app (Izik 19.12) */
+  moved?: string[];
 }
 const saveState = (s: State) => {
   mkdirSync('logs', { recursive: true });
@@ -156,6 +211,8 @@ async function stageCount() {
   const warehouse: string = arg('warehouse') ?? meta.body.warehouses?.[0]?.code;
   check(`warehouse ${warehouse} is configured`, !!meta.body.warehouses?.some((w: any) => w.code === warehouse));
 
+  await assertServerIsTest(admin);
+  check(`the server on port ${env.PORT} is the ${LIVE ? TEST_DB : 'mock'} instance`, true);
   const people = [
     { username: 'maly', displayName: 'מלי (בדיקה)', role: 'manager' },
     { username: 'moti', displayName: 'מוטי (בדיקה)', role: 'manager' },
@@ -163,27 +220,15 @@ async function stageCount() {
     { username: 'counter1', displayName: 'סופר 1', role: 'counter' },
     { username: 'counter2', displayName: 'סופר 2', role: 'counter' },
     { username: 'counter3', displayName: 'סופר 3', role: 'counter' },
-  ];
-  const pins: Record<string, string> = {};
-  const ids: Record<string, number> = {};
-  const existing = (await admin.get('/api/users')).body.users as { id: number; username: string }[];
-  for (const p of people) {
-    pins[p.username] = pin();
-    const have = existing.find((u) => u.username === p.username);
-    if (have) {
-      const r = await admin.patch(`/api/users/${have.id}`, { pin: pins[p.username], role: p.role, active: true, displayName: p.displayName });
-      check(`user ${p.username} reset (already existed)`, ok200(r), why(r));
-      ids[p.username] = have.id;
-    } else {
-      const r = await admin.post('/api/users', { ...p, pin: pins[p.username] });
-      check(`user ${p.username} created (${p.role})`, ok200(r), why(r));
-      ids[p.username] = r.body.user?.id;
-    }
-  }
+  ] as const;
+  const { pins, ids } = await setTrialUsers([...people]);
+  check('6 trial users set on the server (Maly = SAP poster, Moti = user admin)', Object.keys(ids).length === 6);
   const shortPin = await admin.post('/api/users', { username: 'badpin', displayName: 'x', role: 'counter', pin: '12' });
   check('mistake: user with a 2-digit PIN is refused', shortPin.status === 400, why(shortPin));
-  const dup = await admin.post('/api/users', { username: 'counter1', displayName: 'x', role: 'counter', pin: '123456' });
-  check('mistake: duplicate username is refused', dup.status === 409, why(dup));
+  const weakMgr = await admin.post('/api/users', { username: 'weakmgr', displayName: 'x', role: 'manager', pin: '1234' });
+  check('mistake: manager with a 4-digit PIN is refused', weakMgr.status === 400, why(weakMgr));
+  const dup = await admin.post('/api/users', { username: 'COUNTER1', displayName: 'x', role: 'counter', pin: '123456' });
+  check('mistake: duplicate username (other letter case) is refused', dup.status === 409, why(dup));
 
   const moti = new Client('moti');
   const aviad = new Client('aviad');
@@ -196,21 +241,40 @@ async function stageCount() {
   const asCounter = await c1.get('/api/users');
   check('counter cannot open user management', asCounter.status === 403, why(asCounter));
 
+  section('who manages users (Izik = admin, Moti)');
+  const avAdd = await aviad.post('/api/users', { username: 'x-aviad', displayName: 'x', role: 'counter', pin: '4821' });
+  check('Aviad cannot add users', avAdd.status === 403, why(avAdd));
+  const avPin = await aviad.patch(`/api/users/${ids.counter1}`, { pin: '4821' });
+  check("Aviad cannot reset a counter's PIN", avPin.status === 403, why(avPin));
+  const motiPin = await moti.patch(`/api/users/${ids.maly}`, { pin: '904417' });
+  check("Moti cannot reset Maly's PIN (SAP poster)", motiPin.status === 403, why(motiPin));
+  const fakeMaly = await moti.post('/api/users', { username: 'MALY', displayName: 'x', role: 'manager', pin: '904417' });
+  check('nobody can open a second "maly" from the screens', fakeMaly.status === 403 || fakeMaly.status === 409, why(fakeMaly));
+  const adminRow = ((await admin.get('/api/users')).body.users as any[]).find((u) => u.username === (env.BOOTSTRAP_ADMIN_USERNAME || 'admin'));
+  const motiAdmin = await moti.patch(`/api/users/${adminRow.id}`, { pin: '904417' });
+  check("Moti cannot reset Izik's admin PIN", motiAdmin.status === 403, why(motiAdmin));
+  const motiOk = await moti.patch(`/api/users/${ids.counter2}`, { pin: pins.counter2 });
+  check("Moti can reset a counter's PIN", ok200(motiOk), why(motiOk));
+  await c2.login('counter2', pins.counter2!);
+  const ownPin = await maly.post('/api/auth/pin', { currentPin: '000000', newPin: '771940' });
+  check('own PIN change with a wrong current PIN is refused', ownPin.status === 401, why(ownPin));
+
   // ---------------- round
   section('opening a round (Moti)');
   const busy = (await moti.get('/api/rounds')).body.rounds.filter((r: any) => r.status !== 'closed' && r.warehouses.includes(warehouse));
   for (const r of busy) {
-    // an earlier unfinished trial: move it out of the way so the warehouse is free
+    // only an earlier trial round is moved out of the way; any other open round stops the trial
+    if (!String(r.name).startsWith(TRIAL_PREFIX)) stop(`round ${r.id} "${r.name}" is open in warehouse ${warehouse} and is not a trial round`);
     console.log(`INFO  earlier trial round ${r.id} (${r.status}) is still open in ${warehouse} - closing it out first`);
     if (r.status === 'paused') await moti.post(`/api/rounds/${r.id}/status`, { status: 'open' });
     if (['open', 'paused'].includes(r.status)) await moti.post(`/api/rounds/${r.id}/status`, { status: 'review' });
-    const cc = await moti.post(`/api/rounds/${r.id}/status`, { status: 'closed', acknowledgeMovements: true, note: 'e2e: earlier trial' });
-    check(`earlier trial round ${r.id} closed out`, ok200(cc), why(cc));
+    const cc = await moti.post(`/api/rounds/${r.id}/close`, { confirmed: true, acknowledgeMovements: true, note: 'e2e: earlier trial' });
+    if (!ok200(cc)) stop(`earlier trial round ${r.id} could not be closed (${why(cc)}); close or fix it by hand`);
   }
   const noWh = await moti.post('/api/rounds', { name: 'x', warehouses: ['NO-SUCH-WH'], zones: [] });
   check('mistake: round on a warehouse that is not configured is refused', noWh.status === 400, why(noWh));
   const created = await moti.post('/api/rounds', {
-    name: `בדיקת קצה לקצה ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+    name: `${TRIAL_PREFIX} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
     warehouses: [warehouse],
     zones: [
       { warehouse, name: 'אזור א' },
@@ -406,6 +470,11 @@ async function stageCount() {
     check('scan/lookup by item code works', byCode.body.item?.itemCode === it(2).code, why(byCode));
   }
 
+  const earlyRecount = await moti.post(`/api/rounds/${roundId}/recounts`, { warehouse, itemCode: it(0).code });
+  check('recount while counting is still open is refused (only in review)', earlyRecount.status === 400, why(earlyRecount));
+  const belowZero = await count(c1, it(52).code, -2, { correction: true, note: 'x' });
+  check('correction below zero on an item nobody counted is refused', belowZero.status === 400, why(belowZero));
+
   // counter3 counts, logs out, logs back in: nothing is lost
   await count(c3, it(51).code, it(51).q);
   plan(51, 'counted by counter3 before logout', it(51).q);
@@ -465,6 +534,9 @@ async function stageCount() {
   check('recount requested for item 21 (any counter)', ok200(rc2), why(rc2));
   const wrongCounter = await count(c1, it(20).code, it(20).q);
   check('another counter cannot do a recount assigned to counter3', wrongCounter.status === 403, why(wrongCounter));
+  const rec20wrong = await count(c3, it(20).code, it(20).q + 40);
+  const rec20cancel = await c3.post(`/api/counts/${rec20wrong.body.result?.actionId}/cancel`, { reason: 'הקלדתי 40 יותר' });
+  check('counter3 cancels his own recount mistake in review', ok200(rec20cancel), why(rec20cancel));
   const rec20 = await count(c3, it(20).code, it(20).q);
   check('counter3 recounts item 20', rec20.body.result?.type === 'recount', why(rec20));
   const rec21 = await count(c2, it(21).code, it(21).q);
@@ -534,6 +606,8 @@ async function stageCount() {
   const expectedLines = items.filter((x) => x.exp !== null).length;
   check(`close-check counts ${expectedLines} lines for SAP from this trial`, cc2.body.lines === expectedLines, `server says ${cc2.body.lines}`);
   check('uncounted items with stock are reported (they stay as they are)', cc2.body.uncountedWithStock >= 4, `${cc2.body.uncountedWithStock}`);
+  const viaStatus = await moti.post(`/api/rounds/${roundId}/status`, { status: 'closed' });
+  check('closing through the status route (skipping the checks) is refused', viaStatus.status === 400, why(viaStatus));
   const noConfirm = await aviad.post(`/api/rounds/${roundId}/close`, { confirmed: false });
   check('closing without the explicit confirmation is refused', noConfirm.status === 400, why(noConfirm));
   const freezeClean = cc2.body.freeze?.clean === true;
@@ -552,8 +626,9 @@ async function stageCount() {
   check('after closing, approvals are locked', lateApprove.status === 409, why(lateApprove));
   const reopen = await moti.post(`/api/rounds/${roundId}/status`, { status: 'review' });
   check('Moti reopens the round (closed too early) - allowed before SAP', ok200(reopen), why(reopen));
-  const reclose = await moti.post(`/api/rounds/${roundId}/close`, { confirmed: true, acknowledgeMovements: true, note: 'סגירה חוזרת בבדיקה' });
-  check('and closes it again', ok200(reclose), why(reclose));
+  const closeBody = { confirmed: true, acknowledgeMovements: true, note: 'סגירה חוזרת בבדיקה' };
+  const recloses = await Promise.all([moti.post(`/api/rounds/${roundId}/close`, closeBody), aviad.post(`/api/rounds/${roundId}/close`, closeBody)]);
+  check('Moti and Aviad close at the same moment: exactly one close happens', recloses.map((r) => r.status).sort().join() === '200,409', recloses.map(why).join(' | '));
 
   const x = await moti.get(`/api/rounds/${roundId}/export.xlsx`);
   check('Excel export of the closed round', x.status === 200 && x.raw?.subarray(0, 2).toString() === 'PK', `${x.status} ${x.raw?.length ?? 0} bytes`);
@@ -596,12 +671,16 @@ async function stageSap() {
   const maly = new Client('maly');
   const moti = new Client('moti');
   await maly.login('maly', st.pins.maly!);
+  await assertServerIsTest(maly);
   await moti.login('moti', st.pins.moti!);
   const before = await stockNow(st);
 
   section(`step 1: counting document in ${LIVE ? TEST_DB : 'mock SAP'} (Maly)`);
-  const sent = await maly.post(`/api/rounds/${st.roundId}/send-to-sap`);
+  // double click: two requests at once must create ONE document
+  const sends = await Promise.all([maly.post(`/api/rounds/${st.roundId}/send-to-sap`), maly.post(`/api/rounds/${st.roundId}/send-to-sap`)]);
+  const sent = sends.find(ok200) ?? sends[0]!;
   check('Maly creates the counting document in SAP', ok200(sent), why(sent));
+  check('double click on "send to SAP": the second request is refused', sends.filter(ok200).length === 1, sends.map(why).join(' | '));
   if (!ok200(sent)) return finish();
   st.sentDoc = sent.body.docNum;
   saveState(st);
@@ -623,19 +702,28 @@ async function stageSap() {
   check('every line in SAP has the approved quantity', wrong.length === 0, wrong.map((w) => `${w.code}: SAP ${byCode.get(w.code)?.countedQty} expected ${w.exp}`).join('; '));
   const leaked = st.items.filter((i) => i.exp === null && byCode.has(i.code));
   check('uncounted items are not in the SAP document', leaked.length === 0, leaked.map((l) => l.code).join(','));
-  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}`);
+  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}, moved in SAP ${pv.body.moved?.length ?? 0}`);
+  if (failed > 0) {
+    console.log('STOP  a check failed above: the stock posting is NOT done. The counting document stays open in SAP (it changes no stock).');
+    return finish();
+  }
 
   section(`step 2: stock posting in ${LIVE ? TEST_DB : 'mock SAP'} (Maly)`);
   const badText = await maly.post(`/api/rounds/${st.roundId}/post-to-sap`, { confirmed: true, confirmText: 'כן' });
   check('mistake: posting without typing "עדכון מלאי" is refused', badText.status === 400 || badText.status === 403, why(badText));
-  const posted = await maly.post(`/api/rounds/${st.roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
+  const postBody = { confirmed: true, confirmText: 'עדכון מלאי' };
+  const posts = await Promise.all([maly.post(`/api/rounds/${st.roundId}/post-to-sap`, postBody), maly.post(`/api/rounds/${st.roundId}/post-to-sap`, postBody)]);
+  const posted = posts.find(ok200) ?? posts[0]!;
   if (posted.status === 403) {
     console.log('INFO  SAP_ALLOW_POSTING is off on this instance: stock posting was not attempted.');
     return finish();
   }
   check('Maly posts the stock update', ok200(posted), why(posted));
+  check('double click on "update stock": exactly one posting', posts.filter(ok200).length === 1, posts.map(why).join(' | '));
   if (!ok200(posted)) return finish();
   st.postedDoc = posted.body.docNum;
+  const rd = await moti.get(`/api/rounds/${st.roundId}`);
+  st.moved = (rd.body.round?.sapMovedLines ?? []).map((m: any) => m.itemCode);
   saveState(st);
   console.log(`INFO  posting document ${posted.body.docNum} (DocEntry ${posted.body.docEntry}), ${posted.body.lines} lines`);
   const postedTwice = await maly.post(`/api/rounds/${st.roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
@@ -670,7 +758,12 @@ async function verifyStock(st: State, before?: Map<string, number>) {
   }
   const now = await stockNow(st);
   const bad: string[] = [];
+  const moved = new Set<string>(st.moved ?? []);
   for (const i of st.items) {
+    if (moved.has(i.code)) {
+      console.log(`INFO  ${i.code} moved in SAP during the trial: not updated automatically (by design), not compared`);
+      continue;
+    }
     const want = i.exp ?? (before?.get(i.code) ?? i.q);
     if (now.get(i.code) !== want) bad.push(`${i.code}: SAP ${now.get(i.code)} expected ${want} (${i.plan})`);
   }

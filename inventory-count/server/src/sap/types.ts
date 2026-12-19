@@ -67,6 +67,8 @@ export interface SapGateway {
   readonly mode: 'mock' | 'live';
   loadSnapshot(warehouses: string[]): Promise<{ rows: SnapshotRow[]; lastTransNum: number }>;
   getMovementsSince(warehouses: string[], transNum: number): Promise<StockMovement[]>;
+  /** READ-ONLY: every (warehouse, item) with any stock movement after transNum - complete, no row limit. */
+  getMovedItemsSince(warehouses: string[], transNum: number): Promise<{ warehouse: string; itemCode: string }[]>;
   /** READ-ONLY lookup in the reference company. Optional: null when not configured or not found. */
   lookupReference?(code: string): Promise<ReferenceItem | null>;
   /**

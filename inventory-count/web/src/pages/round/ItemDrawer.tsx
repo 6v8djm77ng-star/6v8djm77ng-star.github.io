@@ -301,7 +301,7 @@ function ItemDetail({
 
             <Divider />
 
-            {!closed && !s?.openRecount && (
+            {data.round.status === 'review' && !s?.openRecount && (
               <Stack spacing={1.5}>
                 <Typography variant="h4">הוראה לספירה חוזרת</Typography>
                 <Typography variant="body2">הספירה החוזרת נשמרת בנפרד ולא דורסת את המקורית.</Typography>

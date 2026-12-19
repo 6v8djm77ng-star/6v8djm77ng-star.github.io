@@ -345,6 +345,12 @@ export class CountingService {
     if (input.correction) {
       if (qty === 0 || Math.abs(qty) > MAX_QTY) throw new AppError('VALIDATION', 'תיקון חייב להיות כמות שונה מאפס');
       if (!input.note?.trim()) throw new AppError('VALIDATION', 'בתיקון חובה לכתוב סיבה');
+      if (this.isSerialManaged(roundId, ctx.warehouse, input.itemCode)) {
+        throw new AppError('VALIDATION', 'בפריט עם מס"ד לא עושים תיקון כמות: מבטלים את הספירה של היחידה הלא נכונה');
+      }
+      if (this.totals(roundId, ctx.warehouse, input.itemCode).counted + qty < 0) {
+        throw new AppError('VALIDATION', 'התיקון יוצר כמות שלילית. אפשר להוריד רק ממה שכבר נספר.');
+      }
       type = 'correction';
     } else {
       if (qty < 0 || qty > MAX_QTY) throw new AppError('VALIDATION', `הכמות חייבת להיות בין 0 ל-${MAX_QTY.toLocaleString()}`);
@@ -390,6 +396,7 @@ export class CountingService {
          VALUES (?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(input.id, roundId, ctx.warehouse, input.itemCode, ctx.zoneId, user.id, qty, type, input.note?.trim() || null, serial);
+    this.clearApproval(user, roundId, ctx.warehouse, input.itemCode, 'count');
     // Counting again after "finished" means the counter is back at work.
     this.db.prepare('UPDATE assignments SET finished_at=NULL WHERE round_id=? AND user_id=? AND finished_at IS NOT NULL').run(roundId, user.id);
     const row = this.db.prepare('SELECT * FROM count_actions WHERE id=?').get(input.id) as ActionRow;
@@ -472,7 +479,9 @@ export class CountingService {
     if (user.role !== 'manager' && a.user_id !== user.id) throw new AppError('FORBIDDEN', 'אפשר לבטל רק פעולות שלך');
     if (a.status === 'cancelled') throw new AppError('CONFLICT', 'הפעולה כבר בוטלה');
     const round = this.rounds.get(a.round_id);
-    if (round.status === 'closed' || (round.status !== 'open' && user.role !== 'manager')) {
+    // a counter may fix his own recount mistake in review (review 19.12); everything else needs an open round or a manager
+    const ownRecountInReview = round.status === 'review' && a.type === 'recount';
+    if (round.status === 'closed' || (round.status !== 'open' && user.role !== 'manager' && !ownRecountInReview)) {
       throw new AppError('ROUND_NOT_ACTIVE', 'אי אפשר לבטל פעולות בסבב במצב הנוכחי');
     }
     if (!reason.trim()) throw new AppError('VALIDATION', 'חובה לכתוב סיבת ביטול');
@@ -481,8 +490,19 @@ export class CountingService {
         "UPDATE count_actions SET status='cancelled', cancel_reason=?, cancelled_by=?, cancelled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
       )
       .run(reason.trim(), user.id, actionId);
+    this.clearApproval(user, a.round_id, a.warehouse, a.item_code, 'cancel');
     audit(this.db, user.id, 'count.cancel', 'count_action', actionId, { reason, qty: a.qty, item: a.item_code });
     return { ok: true };
+  }
+
+  /**
+   * A manager's approval was a decision on the counts as they were. When the counts change (new count, recount or a
+   * cancel), the approval no longer stands and the item goes back to review (review 19.12: an approved 0 survived the
+   * cancel of the only count and reached SAP).
+   */
+  private clearApproval(user: User, roundId: number, warehouse: string, itemCode: string, why: 'count' | 'cancel') {
+    const info = this.db.prepare('DELETE FROM approvals WHERE round_id=? AND warehouse=? AND item_code=?').run(roundId, warehouse, itemCode);
+    if (info.changes) audit(this.db, user.id, 'item.approval_cleared', 'item', `${warehouse}/${itemCode}`, { roundId, why });
   }
 
   /** Item found physically but missing in SAP (spec §9). Idempotent on id. */
@@ -523,6 +543,11 @@ export class CountingService {
         .prepare('SELECT 1 FROM exception_items WHERE round_id=? AND serial=? COLLATE NOCASE')
         .get(roundId, serial);
       if (dup) throw new AppError('CONFLICT', `המס״ד ${serial} כבר דווח כפריט חריג בסבב הזה`);
+      // A serial that SAP knows in this warehouse is counted on its item, never as an exception (review 19.12).
+      const known = this.findSerial(ctx, serial);
+      if (known) {
+        throw new AppError('CONFLICT', `המס״ד ${serial} קיים ב-SAP בפריט ${known.item_code}. יש לספור אותו בפריט, לא כפריט חריג.`);
+      }
     }
     // Validate the photo before writing anything, so a bad image never leaves a half-saved item.
     const photo = input.photo ? decodePhoto(input.photo) : null;

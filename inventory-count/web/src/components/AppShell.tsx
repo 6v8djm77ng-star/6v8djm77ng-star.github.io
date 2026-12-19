@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AppBar, Box, Button, Container, Stack, Toolbar, Typography } from '@mui/material';
 import LogoutRounded from '@mui/icons-material/LogoutRounded';
 import { useQueryClient } from '@tanstack/react-query';
@@ -8,11 +8,13 @@ import { useMeta, useOnline } from '../hooks';
 import { tokens } from '../theme/theme';
 import { OnlineBadge } from './ui';
 import { CompanySwitcher } from './CompanySwitcher';
+import { ChangePinDialog } from './ChangePinDialog';
 
 export function AppShell({ user, children }: { user: User; children: ReactNode }) {
   const qc = useQueryClient();
   const online = useOnline();
   const meta = useMeta();
+  const [pinOpen, setPinOpen] = useState(false);
   useEffect(() => {
     document.title = meta?.companyName ? `ספירת מלאי – ${meta.companyName}` : 'ספירת מלאי';
   }, [meta?.companyName]);
@@ -72,7 +74,14 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
             </Typography>
           )}
           <OnlineBadge online={online} />
-          <Typography sx={{ display: { xs: 'none', md: 'block' }, fontWeight: 500 }}>{user.displayName}</Typography>
+          <Button
+            color="inherit"
+            onClick={() => setPinOpen(true)}
+            title="החלפת הקוד שלי"
+            sx={{ display: { xs: 'none', md: 'inline-flex' }, fontWeight: 500, color: tokens.ink, minWidth: 0 }}
+          >
+            {user.displayName}
+          </Button>
           <Button color="inherit" onClick={logout} startIcon={<LogoutRounded />} sx={{ color: tokens.inkMuted, minWidth: 0, whiteSpace: 'nowrap' }}>
             יציאה
           </Button>
@@ -86,6 +95,17 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
           </Stack>
         )}
       </AppBar>
+      <ChangePinDialog
+        open={pinOpen}
+        manager={user.role === 'manager'}
+        onClose={() => setPinOpen(false)}
+        onChanged={() => {
+          setPinOpen(false);
+          // the server ended every session of this user: back to the login screen
+          qc.clear();
+          qc.setQueryData(['me'], null);
+        }}
+      />
       {!online && (
         <Box role="alert" sx={{ bgcolor: tokens.danger, color: '#fff', textAlign: 'center', py: 1, fontWeight: 600 }}>
           אין חיבור לשרת. ספירות לא יישמרו עד שהחיבור יחזור.

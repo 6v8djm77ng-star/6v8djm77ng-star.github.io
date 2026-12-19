@@ -12,11 +12,16 @@ export interface User {
   active: boolean;
   /** May transfer closed rounds to SAP. Comes from the server's configuration (SAP_POSTERS), not from the app. */
   canPostSap: boolean;
+  /** May add users and change their PINs and roles (Izik 19.12: only Izik's admin user and Moti; USER_ADMINS). */
+  canManageUsers: boolean;
 }
 
 const SESSION_HOURS = 14;
 const MAX_FAILS = 5;
 const LOCK_MS = 5 * 60 * 1000;
+/** failed logins from one address across all usernames (PIN spraying) */
+const MAX_IP_FAILS = 30;
+const IP_WINDOW_MS = 15 * 60 * 1000;
 
 interface Row {
   id: number;
@@ -26,23 +31,34 @@ interface Row {
   active: number;
   pin_hash: string;
 }
-const userMapper = (posters: Set<string>) => (r: Row): User => ({
+const userMapper = (posters: Set<string>, admins: Set<string>) => (r: Row): User => ({
   id: r.id,
   username: r.username,
   displayName: r.display_name,
   role: r.role,
   active: !!r.active,
   canPostSap: r.role === 'manager' && posters.has(r.username.toLowerCase()),
+  canManageUsers: r.role === 'manager' && admins.has(r.username.toLowerCase()),
 });
 
 export class UserService {
   private fails = new Map<string, { count: number; until: number }>();
+  private ipFails = new Map<string, { count: number; since: number }>();
   private toUser: (r: Row) => User;
+  private posters: Set<string>;
+  private dummyHash: Promise<string> | null = null;
   constructor(
     private db: Db,
     sapPosters: string[] = [],
+    userAdmins: string[] = ['admin', 'moti'],
   ) {
-    this.toUser = userMapper(new Set(sapPosters.map((s) => s.toLowerCase())));
+    this.posters = new Set(sapPosters.map((s) => s.toLowerCase()));
+    this.toUser = userMapper(this.posters, new Set(userAdmins.map((s) => s.toLowerCase())));
+  }
+
+  /** null actor = the server itself (bootstrap, server tools): trusted, no app-level permission check */
+  private assertUserAdmin(actor: User | null) {
+    if (actor && !actor.canManageUsers) throw new AppError('FORBIDDEN', 'רק מנהל המשתמשים (איציק או מוטי) מוסיף משתמשים ומשנה קודים');
   }
 
   async ensureBootstrapAdmin(username: string, pin: string | undefined) {
@@ -65,33 +81,57 @@ export class UserService {
     return this.toUser(r);
   }
 
-  async create(actor: number | null, input: { username: string; displayName: string; role: Role; pin: string }) {
-    validatePin(input.pin);
+  async create(actor: User | null, input: { username: string; displayName: string; role: Role; pin: string }) {
+    this.assertUserAdmin(actor);
+    validatePin(input.pin, !!actor && input.role === 'manager');
     const username = input.username.trim();
+    // The SAP poster's account is opened on the server only, so no one can open "maly" for himself (review 19.12).
+    if (actor && this.posters.has(username.toLowerCase())) {
+      throw new AppError('FORBIDDEN', 'משתמש שמורשה לעדכן את SAP נפתח רק בשרת, לא מהמסך');
+    }
     if (!/^[A-Za-z0-9._-]{2,32}$/.test(username)) {
       throw new AppError('VALIDATION', 'שם משתמש: 2–32 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון');
     }
     if (!input.displayName.trim()) throw new AppError('VALIDATION', 'חסר שם לתצוגה');
-    const exists = this.db.prepare('SELECT 1 FROM users WHERE username=?').get(username);
+    const exists = this.db.prepare('SELECT 1 FROM users WHERE username=? COLLATE NOCASE').get(username);
     if (exists) throw new AppError('CONFLICT', 'שם המשתמש כבר קיים');
-    const info = this.db
-      .prepare('INSERT INTO users (username, display_name, role, pin_hash) VALUES (?,?,?,?)')
-      .run(username, input.displayName.trim(), input.role, await hashPin(input.pin));
+    const hash = await hashPin(input.pin);
+    let info;
+    try {
+      info = this.db
+        .prepare('INSERT INTO users (username, display_name, role, pin_hash) VALUES (?,?,?,?)')
+        .run(username, input.displayName.trim(), input.role, hash);
+    } catch (e) {
+      // two clicks at once: the second insert hits the unique name
+      if (String(e).includes('UNIQUE')) throw new AppError('CONFLICT', 'שם המשתמש כבר קיים');
+      throw e;
+    }
     const id = Number(info.lastInsertRowid);
-    audit(this.db, actor, 'user.create', 'user', id, { username, role: input.role });
+    audit(this.db, actor?.id ?? null, 'user.create', 'user', id, { username, role: input.role });
     return this.get(id);
   }
 
   async update(
-    actor: number,
+    actor: User | null,
     id: number,
     input: { displayName?: string; role?: Role; active?: boolean; pin?: string },
   ) {
+    this.assertUserAdmin(actor);
     const u = this.get(id);
-    if (id === actor && (input.active === false || (input.role && input.role !== 'manager'))) {
-      throw new AppError('VALIDATION', 'אי אפשר להשבית את המשתמש שלך או להוריד לו הרשאה');
+    if (actor) {
+      if (id === actor.id && (input.active === false || (input.role && input.role !== 'manager'))) {
+        throw new AppError('VALIDATION', 'אי אפשר להשבית את המשתמש שלך או להוריד לו הרשאה');
+      }
+      if (id === actor.id && input.pin) throw new AppError('VALIDATION', 'את הקוד שלך מחליפים במסך "החלפת קוד", עם הקוד הנוכחי');
+      // Nobody takes over the SAP poster or the other user admin by resetting a PIN (review 19.12).
+      if (u.canPostSap && (input.pin || (input.role && input.role !== u.role))) {
+        throw new AppError('FORBIDDEN', 'את הקוד וההרשאה של המשתמש המורשה ל-SAP אפשר לשנות רק בשרת או על ידה עצמה');
+      }
+      if (u.canManageUsers && id !== actor.id && (input.pin || input.active === false || (input.role && input.role !== u.role))) {
+        throw new AppError('FORBIDDEN', 'אי אפשר לשנות קוד, הרשאה או סטטוס של מנהל משתמשים אחר');
+      }
     }
-    if (input.pin !== undefined) validatePin(input.pin);
+    if (input.pin !== undefined) validatePin(input.pin, !!actor && (input.role ?? u.role) === 'manager');
     this.db
       .prepare('UPDATE users SET display_name=?, role=?, active=?, pin_hash=COALESCE(?, pin_hash) WHERE id=?')
       .run(
@@ -102,7 +142,7 @@ export class UserService {
         id,
       );
     if (input.active === false || input.pin) this.revokeSessions(id);
-    audit(this.db, actor, 'user.update', 'user', id, { ...input, pin: input.pin ? '***' : undefined });
+    audit(this.db, actor?.id ?? null, 'user.update', 'user', id, { ...input, pin: input.pin ? '***' : undefined });
     return this.get(id);
   }
 
@@ -110,19 +150,43 @@ export class UserService {
     this.db.prepare("UPDATE sessions SET expires_at='1970-01-01T00:00:00.000Z' WHERE user_id=?").run(userId);
   }
 
-  async login(username: string, pin: string) {
-    const key = username.trim().toLowerCase();
+  /** Own PIN change: needs the current PIN. The only way the SAP poster's PIN changes from the app. */
+  async changeOwnPin(user: User, currentPin: string, newPin: string) {
+    const r = this.db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(user.id) as Row | undefined;
+    if (!r || !(await verifyPin(currentPin, r.pin_hash))) throw new AppError('UNAUTHORIZED', 'הקוד הנוכחי שגוי');
+    validatePin(newPin, r.role === 'manager');
+    if (currentPin === newPin) throw new AppError('VALIDATION', 'הקוד החדש זהה לנוכחי');
+    this.db.prepare('UPDATE users SET pin_hash=? WHERE id=?').run(await hashPin(newPin), user.id);
+    this.revokeSessions(user.id);
+    audit(this.db, user.id, 'user.pin_self', 'user', user.id);
+    return { ok: true };
+  }
+
+  /**
+   * Lockout per username AND address (review 19.12): someone typing wrong PINs elsewhere can no longer lock a real
+   * user out, and one address trying many usernames is stopped after MAX_IP_FAILS.
+   */
+  async login(username: string, pin: string, ip = '') {
+    const now = Date.now();
+    const key = `${username.trim().toLowerCase()}|${ip}`;
     const f = this.fails.get(key);
-    if (f && f.count >= MAX_FAILS && Date.now() < f.until) {
-      throw new AppError('RATE_LIMITED', 'יותר מדי ניסיונות כושלים. נסו שוב בעוד 5 דקות.');
+    const g = this.ipFails.get(ip);
+    if ((f && f.count >= MAX_FAILS && now < f.until) || (g && g.count >= MAX_IP_FAILS && now - g.since < IP_WINDOW_MS)) {
+      throw new AppError('RATE_LIMITED', 'יותר מדי ניסיונות כושלים. נסו שוב בעוד כמה דקות.');
     }
-    const r = this.db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(username.trim()) as
+    const r = this.db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE AND active=1').get(username.trim()) as
       | Row
       | undefined;
-    const ok = r ? await verifyPin(pin, r.pin_hash) : false;
+    // same work for an unknown name, so the answer time does not tell which usernames exist
+    this.dummyHash ??= hashPin('000000');
+    const ok = r ? await verifyPin(pin, r.pin_hash) : (await verifyPin(pin, await this.dummyHash), false);
     if (!r || !ok) {
-      const base = f && Date.now() < f.until ? f.count : 0;
-      this.fails.set(key, { count: base + 1, until: Date.now() + LOCK_MS });
+      const base = f && now < f.until ? f.count : 0;
+      this.fails.set(key, { count: base + 1, until: now + LOCK_MS });
+      const gb = g && now - g.since < IP_WINDOW_MS ? g : { count: 0, since: now };
+      this.ipFails.set(ip, { count: gb.count + 1, since: gb.since });
+      if (this.fails.size > 10_000) this.fails.clear();
+      if (this.ipFails.size > 10_000) this.ipFails.clear();
       throw new AppError('UNAUTHORIZED', 'שם משתמש או קוד שגויים');
     }
     this.fails.delete(key);
@@ -150,6 +214,13 @@ export class UserService {
   }
 }
 
-function validatePin(pin: string) {
+/** strict: a manager's PIN set from the screens (not by the server itself) */
+function validatePin(pin: string, strict = false) {
   if (!/^\d{4,8}$/.test(pin)) throw new AppError('VALIDATION', 'הקוד חייב להיות 4 עד 8 ספרות');
+  if (!strict) return;
+  // managers approve quantities and see SAP stock: a 4-digit PIN is too easy (review 19.12). Existing PINs still work.
+  if (pin.length < 6) throw new AppError('VALIDATION', 'קוד של מנהל חייב להיות 6 עד 8 ספרות');
+  if (/^(\d)\1+$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) {
+    throw new AppError('VALIDATION', 'קוד פשוט מדי (ספרות זהות או רצף)');
+  }
 }

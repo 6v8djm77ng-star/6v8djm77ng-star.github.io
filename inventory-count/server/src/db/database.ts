@@ -215,6 +215,10 @@ const migrations: string[] = [
   );
   CREATE INDEX ix_item_notes ON item_notes(round_id, warehouse, item_code);
   `,
+  // v8 (19.12): items that moved in SAP after the snapshot are kept out of the automatic SAP update (Izik 19.12).
+  `
+  ALTER TABLE rounds ADD COLUMN sap_moved_lines TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

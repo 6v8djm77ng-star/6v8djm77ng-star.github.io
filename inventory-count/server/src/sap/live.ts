@@ -213,6 +213,17 @@ export class LiveSapGateway implements SapGateway {
     }));
   }
 
+  async getMovedItemsSince(warehouses: string[], transNum: number) {
+    // READ-ONLY: no TOP here - every moved item must be known before stock is changed
+    const req = await this.request();
+    const inList = this.bindWarehouses(req, warehouses);
+    req.input('t', sql.Int, transNum);
+    const result = await req.query(`
+      SELECT DISTINCT Warehouse, ItemCode FROM OINM WITH (NOLOCK)
+      WHERE TransNum > @t AND Warehouse IN (${inList})`);
+    return result.recordset.map((r: Record<string, unknown>) => ({ warehouse: String(r.Warehouse), itemCode: String(r.ItemCode) }));
+  }
+
   private async sl(method: string, path: string, body?: unknown, retry = true): Promise<unknown> {
     if (!this.slSession || Date.now() > this.slSession.expires) await this.slLogin();
     const res = await this.slFetch(method, path, body, this.slSession!.cookie);
@@ -297,9 +308,11 @@ export class LiveSapGateway implements SapGateway {
         CountedQuantity: number;
         InWarehouseQuantity: number;
         Variance: number;
+        LineStatus?: string;
       }[];
     };
-    const lines = doc.InventoryCountingLines ?? [];
+    // A line already posted (closed) is never offered again: a retry after a partial posting must not post it twice.
+    const lines = (doc.InventoryCountingLines ?? []).filter((l) => !/clos/i.test(String(l.LineStatus ?? '')));
     // READ-ONLY: which items need serials/batches to post a variance.
     const managed = new Set<string>();
     const codes = [...new Set(lines.map((l) => l.ItemCode))];
@@ -315,7 +328,7 @@ export class LiveSapGateway implements SapGateway {
     return {
       docEntry: doc.DocumentEntry,
       docNum: doc.DocumentNumber,
-      open: !/closed/i.test(String(doc.DocumentStatus ?? '')),
+      open: !/clos/i.test(String(doc.DocumentStatus ?? '')),
       lines: lines.map((l) => ({
         lineNum: l.LineNumber,
         itemCode: l.ItemCode,

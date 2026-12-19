@@ -167,6 +167,7 @@ interface PostingPreview {
   open: boolean;
   post: PostLine[];
   manual: PostLine[];
+  moved: PostLine[];
   unitsUp: number;
   unitsDown: number;
 }
@@ -234,9 +235,12 @@ function SapTransfer({ round }: { round: Round }) {
         {/* ---------- step 1 ---------- */}
         <Typography variant="h4">שלב 1 · מסמך ספירה בטיוטה</Typography>
         {round.sapSentAt ? (
-          <Alert severity="success">
-            מסמך ספירה {round.sapDocNum} נוצר ב-SAP (פתוח) · {round.sapSentBy ?? ''} · {dateTime(round.sapSentAt)}
-          </Alert>
+          <Stack spacing={1}>
+            <Alert severity="success">
+              מסמך ספירה {round.sapDocNum} נוצר ב-SAP (פתוח) · {round.sapSentBy ?? ''} · {dateTime(round.sapSentAt)}
+            </Alert>
+            {round.sapMovedLines.length > 0 && <MovedLines lines={round.sapMovedLines} />}
+          </Stack>
         ) : round.status !== 'closed' ? (
           <Alert severity="info">אפשר להעביר ל-SAP רק אחרי סגירת הסבב.</Alert>
         ) : !poster ? (
@@ -281,6 +285,7 @@ function SapTransfer({ round }: { round: Round }) {
             {round.sapManualLines.length > 0 && (
               <ManualLines lines={round.sapManualLines} docNum={round.sapDocNum} />
             )}
+            {round.sapMovedLines.some((l) => l.stage === 'post') && <MovedLines lines={round.sapMovedLines.filter((l) => l.stage === 'post')} />}
           </Stack>
         ) : !round.sapSentAt ? (
           <Alert severity="info">אחרי שלב 1.</Alert>
@@ -297,6 +302,12 @@ function SapTransfer({ round }: { round: Round }) {
               יעודכנו <b>{num(p.post.length)}</b> שורות לפי המלאי ב-SAP עכשיו: תוספת <b>{num(p.unitsUp)}</b> יחידות, הורדה <b>{num(p.unitsDown)}</b> יחידות.
             </Typography>
             {p.manual.length > 0 && <ManualLines lines={p.manual} docNum={p.docNum} pending />}
+            {p.moved.length > 0 && (
+              <Alert severity="warning">
+                {num(p.moved.length)} פריטים זזו ב-SAP אחרי שמסמך הספירה נוצר (מכירה, קליטה או העברה). הם לא יעודכנו אוטומטית, כדי לא לבטל את
+                התנועה. יש לבדוק ולעדכן אותם ידנית במסמך הספירה {p.docNum}: {p.moved.map((l) => l.itemCode).join(', ')}
+              </Alert>
+            )}
             {!p.enabled ? (
               <Alert severity="warning">
                 עדכון המלאי עדיין לא הופעל בשרת. מסמך הספירה {p.docNum} נשאר פתוח ב-SAP, ואפשר לעדכן ממנו ידנית ב-SAP.
@@ -331,6 +342,46 @@ function SapTransfer({ round }: { round: Round }) {
         ) : null}
       </Stack>
     </Section>
+  );
+}
+
+/** Izik 19.12: an item that moved in SAP after the count is never updated automatically - its count is out of date. */
+function MovedLines({ lines }: { lines: Round['sapMovedLines'] }) {
+  const atSend = lines.filter((l) => l.stage === 'send');
+  return (
+    <Stack spacing={1}>
+      <Alert severity="warning">
+        {num(lines.length)} פריטים שנספרו זזו ב-SAP אחרי הספירה (מכירה, קליטה או העברה), ולכן לא עודכנו אוטומטית.{' '}
+        {atSend.length > 0 && <>{num(atSend.length)} מהם לא נכנסו למסמך הספירה בכלל. </>}
+        יש לבדוק כל אחד ולעדכן ידנית ב-SAP אם צריך.
+      </Alert>
+      <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>מחסן</TableCell>
+              <TableCell>מק״ט</TableCell>
+              <TableCell>תיאור</TableCell>
+              <TableCell align="left">SAP בספירה</TableCell>
+              <TableCell align="left">נספר</TableCell>
+              <TableCell>מתי זז</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {lines.map((l) => (
+              <TableRow key={`${l.warehouse}-${l.itemCode}`}>
+                <TableCell>{l.warehouse}</TableCell>
+                <TableCell>{l.itemCode}</TableCell>
+                <TableCell>{l.itemName}</TableCell>
+                <TableCell align="left">{num(l.sapQty)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>{num(l.countedQty)}</TableCell>
+                <TableCell>{l.stage === 'send' ? 'לפני מסמך הספירה' : 'לפני עדכון המלאי'}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
+    </Stack>
   );
 }
 

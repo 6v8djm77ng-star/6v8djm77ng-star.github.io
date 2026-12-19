@@ -48,6 +48,11 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // Usernames that manage users (add users, change PINs and roles). Izik 19.12: his admin user and Moti.
+  USER_ADMINS: z
+    .string()
+    .default('admin,moti')
+    .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
   // WRITE that changes stock: Inventory Posting from the counting document. OFF unless explicitly 'true'.
   SAP_ALLOW_POSTING: bool,
   // E-mail notifications (Microsoft 365 direct send: the domain's MX host, port 25, internal recipients). Empty = off.

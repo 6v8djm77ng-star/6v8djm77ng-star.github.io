@@ -56,6 +56,8 @@ export interface User {
   active: boolean;
   /** May transfer closed rounds to SAP (set on the server, SAP_POSTERS). */
   canPostSap: boolean;
+  /** May add users and change PINs (USER_ADMINS: Izik's admin user and Moti). */
+  canManageUsers: boolean;
 }
 export type RoundStatus = 'open' | 'paused' | 'review' | 'closed';
 export interface Round {
@@ -75,6 +77,8 @@ export interface Round {
   sapPostedAt: string | null;
   sapPostedBy: string | null;
   sapManualLines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; variance: number }[];
+  /** counted items that moved in SAP after the snapshot: not updated automatically */
+  sapMovedLines: { itemCode: string; warehouse: string; itemName: string; countedQty: number; sapQty: number; stage: 'send' | 'post' }[];
 }
 export interface Zone {
   id: number;

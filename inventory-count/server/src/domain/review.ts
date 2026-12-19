@@ -281,7 +281,21 @@ export class ReviewService {
   requestRecount(actor: User, roundId: number, input: { warehouse: string; itemCode: string; assignedTo?: number | null; note?: string }) {
     const round = this.rounds.get(roundId);
     if (round.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור');
+    // Izik 19.12: recounts only once counting is over. During counting a recount took over other zones' normal counts.
+    if (round.status !== 'review') throw new AppError('VALIDATION', 'ספירה חוזרת מבקשים רק אחרי שהסבב עבר לבקרה');
     this.assertItem(roundId, input.warehouse, input.itemCode);
+    if (input.assignedTo != null) {
+      const who = this.db.prepare('SELECT role, active FROM users WHERE id=?').get(input.assignedTo) as
+        | { role: string; active: number }
+        | undefined;
+      if (!who?.active) throw new AppError('VALIDATION', 'המשתמש שנבחר לספירה החוזרת לא קיים או לא פעיל');
+      if (who.role === 'counter') {
+        const a = this.db
+          .prepare('SELECT 1 FROM assignments a JOIN zones z ON z.id=a.zone_id WHERE a.round_id=? AND a.user_id=? AND z.warehouse=?')
+          .get(roundId, input.assignedTo, input.warehouse);
+        if (!a) throw new AppError('VALIDATION', 'הסופר שנבחר לא משויך למחסן הזה בסבב. יש לשייך אותו קודם.');
+      }
+    }
     const open = this.db
       .prepare("SELECT 1 FROM recount_requests WHERE round_id=? AND warehouse=? AND item_code=? AND status='open'")
       .get(roundId, input.warehouse, input.itemCode);
@@ -289,6 +303,8 @@ export class ReviewService {
     this.db
       .prepare('INSERT INTO recount_requests (round_id, warehouse, item_code, assigned_to, note, created_by) VALUES (?,?,?,?,?,?)')
       .run(roundId, input.warehouse, input.itemCode, input.assignedTo ?? null, input.note?.trim() || null, actor.id);
+    // asking for a recount means the decision is open again
+    this.db.prepare('DELETE FROM approvals WHERE round_id=? AND warehouse=? AND item_code=?').run(roundId, input.warehouse, input.itemCode);
     this.rounds.reopenCounters(roundId, input.warehouse, input.assignedTo);
     audit(this.db, actor.id, 'recount.request', 'round', roundId, input);
     return this.itemHistory(roundId, input.warehouse, input.itemCode);
@@ -304,7 +320,9 @@ export class ReviewService {
     if (round.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור. יש להחזיר אותו לבקרה כדי לשנות אישורים.');
     this.assertItem(roundId, input.warehouse, input.itemCode);
     const qty = Number(input.qty);
-    if (!Number.isInteger(qty) || qty < 0) throw new AppError('VALIDATION', 'כמות מאושרת חייבת להיות מספר שלם, 0 ומעלה');
+    if (!Number.isInteger(qty) || qty < 0 || qty > 1_000_000) {
+      throw new AppError('VALIDATION', 'כמות מאושרת חייבת להיות מספר שלם בין 0 ל-1,000,000');
+    }
     // Izik: an item nobody counted is never zeroed by accident. Approving 0 for it is the decision "it is not there",
     // which then reaches SAP - so it takes an explicit confirmation from the screen (item 1, closed on the server 18.12).
     if (qty === 0 && !input.confirmUncountedZero) {

@@ -167,13 +167,15 @@ describe('spec §17 acceptance scenarios', () => {
     expect((await mgr('GET', `/api/rounds/${roundId}/freeze-check`)).body.clean).toBe(true);
 
     sap.simulateMovement('1111', '151', -2);
-    const blocked = await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'closed' });
+    // closing goes only through /close (review 19.12): /status refuses 'closed'
+    expect((await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'closed' })).status).toBe(400);
+    const blocked = await mgr('POST', `/api/rounds/${roundId}/close`, { confirmed: true });
     expect(blocked.status).toBe(409);
     expect(blocked.body.error.code).toBe('FREEZE_VIOLATION');
     expect(blocked.body.error.details.movements[0]).toMatchObject({ itemCode: '1111', warehouse: '151', qty: -2 });
 
-    const forced = await mgr('POST', `/api/rounds/${roundId}/status`, {
-      status: 'closed',
+    const forced = await mgr('POST', `/api/rounds/${roundId}/close`, {
+      confirmed: true,
       acknowledgeMovements: true,
       note: 'תנועה נבדקה',
     });
@@ -213,7 +215,7 @@ describe('review flow and SAP document', () => {
     expect(h.summary).toMatchObject({ counted: 12, recounted: 14, approvedQty: 14, finalQty: 14, state: 'approved' });
     expect(h.recounts[0].status).toBe('done');
 
-    await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'closed' });
+    expect((await mgr('POST', `/api/rounds/${roundId}/close`, { confirmed: true })).status).toBe(200);
     const preview = (await mgr('GET', `/api/rounds/${roundId}/sap-preview`)).body;
     expect(preview.uncountedWithStock).toBeGreaterThan(0);
     expect(preview.lines).toBe(1); // only what was counted; uncounted items are never sent
@@ -390,9 +392,9 @@ describe('close for review, then two SAP steps by the authorised user only (Izik
   });
 
   it('only a user listed in SAP_POSTERS can send or post; other managers only review', async () => {
-    const motiId = (await mgr('POST', '/api/users', { username: 'moti', displayName: 'מוטי', role: 'manager', pin: '3333' })).body.user.id;
+    const motiId = (await mgr('POST', '/api/users', { username: 'moti', displayName: 'מוטי', role: 'manager', pin: '385172' })).body.user.id;
     expect(motiId).toBeGreaterThan(0);
-    const moti = call((await login('moti', '3333')).cookie);
+    const moti = call((await login('moti', '385172')).cookie);
     expect((await moti('GET', '/api/auth/me')).body.user.canPostSap).toBe(false);
     expect((await mgr('GET', '/api/auth/me')).body.user.canPostSap).toBe(true);
     await count(alice, '1111', 33);
