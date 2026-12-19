@@ -662,6 +662,22 @@ export class RoundService {
     return p;
   }
 
+  /**
+   * 19.12: SAP's Service Layer refuses a posting based on a counting document for items with a manual UoM group
+   * (1470000825), so Maly posts in SAP itself (Inventory Posting, copy from the counting document). This READ-ONLY
+   * check finds that posting in SAP and records it on the round.
+   */
+  async checkSapPosting(actor: User, roundId: number) {
+    this.assertPoster(actor);
+    return this.exclusive(roundId, async () => {
+      const round = this.get(roundId);
+      if (!round.sapDocEntry) throw new AppError('VALIDATION', 'הסבב עדיין לא הועבר ל-SAP');
+      if (round.sapPostedAt) return { posted: true, docNum: round.sapPostingNum };
+      const p = await this.adoptPosting(actor, round);
+      return p ? { posted: true, docNum: p.docNum } : { posted: false, docNum: null };
+    });
+  }
+
   async sendToSap(actor: User, roundId: number) {
     this.assertPoster(actor);
     return this.exclusive(roundId, async () => {

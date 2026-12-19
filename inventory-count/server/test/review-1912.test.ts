@@ -228,6 +228,25 @@ describe('items with no price in SAP (TEST_OIG 19.12)', () => {
   });
 });
 
+describe('Maly posts in SAP herself (19.12)', () => {
+  it('"check in SAP" finds her posting from the counting document and records it; nothing before', async () => {
+    await count(k1, '1111', 30);
+    await closeRound();
+    const sent = await maly('POST', `/api/rounds/${roundId}/send-to-sap`);
+    expect(sent.status).toBe(200);
+    const before = await maly('POST', `/api/rounds/${roundId}/check-sap-posting`);
+    expect(before.body).toEqual({ posted: false, docNum: null });
+    expect((await aviad('POST', `/api/rounds/${roundId}/check-sap-posting`)).status).toBe(403);
+    // Maly posts in SAP (outside the app)
+    const doc = await sap.createInventoryPosting({ countingEntry: sent.body.docEntry, countDate: '2026-12-19', remarks: 'x', lines: [] });
+    const after = await maly('POST', `/api/rounds/${roundId}/check-sap-posting`);
+    expect(after.body).toEqual({ posted: true, docNum: doc.docNum });
+    const round = (await admin('GET', `/api/rounds/${roundId}`)).body.round;
+    expect(round.sapPostingNum).toBe(doc.docNum);
+    expect(round.sapPostedAt).toBeTruthy();
+  });
+});
+
 describe('recounts and approvals', () => {
   it('a recount can be asked only in review', async () => {
     await count(k1, '1111', 3);

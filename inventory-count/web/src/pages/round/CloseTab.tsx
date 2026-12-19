@@ -235,6 +235,12 @@ function SapTransfer({ round }: { round: Round }) {
       }),
     onSuccess: refresh,
   });
+  const check = useMutation({
+    mutationFn: () => api.post<{ posted: boolean; docNum: number | null }>(`/api/rounds/${round.id}/check-sap-posting`),
+    onSuccess: (r) => {
+      if (r.posted) refresh();
+    },
+  });
   const p = posting.data;
 
   return (
@@ -331,9 +337,31 @@ function SapTransfer({ round }: { round: Round }) {
               </Alert>
             )}
             {!p.enabled ? (
-              <Alert severity="warning">
-                עדכון המלאי עדיין לא הופעל בשרת. מסמך הספירה {p.docNum} נשאר פתוח ב-SAP, ואפשר לעדכן ממנו ידנית ב-SAP.
-              </Alert>
+              <Stack spacing={1.5}>
+                <Alert severity="info">
+                  <b>את עדכון המלאי עושים ב-SAP:</b>
+                  <Box component="ol" sx={{ m: 0, mt: 0.5, pr: 2.5 }}>
+                    <li>Inventory ← Inventory Transactions ← Inventory Counting Transactions ← Inventory Posting.</li>
+                    <li>"העתק מ" ← מסמך ספירה {p.docNum}.</li>
+                    <li>
+                      לפני "הוסף": למחוק מהמסמך את השורות שברשימות {p.mismatch.length + p.noPrice.length + p.moved.length > 0 ? 'שלמטה' : 'החריגות (אין כרגע)'}.
+                      בפריטים עם מס״ד – לבחור את המס״דים.
+                    </li>
+                    <li>להוסיף, ולחזור לכאן ללחוץ "בדיקה ב-SAP".</li>
+                  </Box>
+                </Alert>
+                <Box>
+                  <Button variant="contained" disabled={check.isPending} onClick={() => check.mutate()}>
+                    {check.isPending ? 'בודק ב-SAP…' : 'בדיקה ב-SAP: האם המלאי עודכן'}
+                  </Button>
+                </Box>
+                {check.data && !check.data.posted && (
+                  <Alert severity="warning">ב-SAP עדיין אין עדכון מלאי ממסמך הספירה {p.docNum}.</Alert>
+                )}
+                {check.error && (
+                  <Alert severity="error">{check.error instanceof ApiError ? check.error.message : 'הבדיקה נכשלה'}</Alert>
+                )}
+              </Stack>
             ) : (
               <>
                 <FormControlLabel

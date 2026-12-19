@@ -283,6 +283,8 @@ export async function buildApp(opts: {
   // Step 1 (SAP_POSTERS only): open Inventory Counting document in SAP; does not change stock.
   app.post('/api/rounds/:id/send-to-sap', manager, async (req) => s.rounds.sendToSap(u(req), roundId(req)));
   app.get('/api/rounds/:id/posting-preview', manager, async (req) => s.rounds.postingPreview(u(req), roundId(req)));
+  // Step 2 done by Maly in SAP: READ-ONLY lookup of the posting made from the counting document
+  app.post('/api/rounds/:id/check-sap-posting', manager, async (req) => s.rounds.checkSapPosting(u(req), roundId(req)));
   // Step 2 (SAP_POSTERS only, SAP_ALLOW_POSTING=true): Inventory Posting. Changes stock in SAP.
   app.post('/api/rounds/:id/post-to-sap', manager, async (req) => {
     const body = z.object({ confirmed: z.boolean(), confirmText: z.string().max(40) }).parse(req.body);
