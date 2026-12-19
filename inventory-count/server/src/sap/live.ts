@@ -372,8 +372,19 @@ export class LiveSapGateway implements SapGateway {
     lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number }[];
   }) {
     const priceSource = await this.postingPriceSource();
+    // TEST_OIG 19.12: "1470000405 [InventoryPostingLines.CountDate]" - the posting's count date/time may not be earlier
+    // than the counting document's (today with no time = 00:00 < 15:24). SAP's own postings copy the counting
+    // document's CountDate + CountTime to the header and to every line (posting 145 from counting 171). READ-ONLY GET.
+    const base = (await this.sl('GET', `/InventoryCountings(${input.countingEntry})?$select=CountDate,CountTime`)) as {
+      CountDate?: string;
+      CountTime?: string;
+    };
+    const when = {
+      CountDate: base?.CountDate ? String(base.CountDate).slice(0, 10) : input.countDate,
+      ...(base?.CountTime ? { CountTime: String(base.CountTime) } : {}),
+    };
     const doc = (await this.sl('POST', '/InventoryPostings', {
-      CountDate: input.countDate,
+      ...when,
       ...(priceSource ? { PriceSource: priceSource } : {}),
       Remarks: input.remarks.slice(0, 250),
       InventoryPostingLines: input.lines.map((l) => ({
@@ -383,6 +394,7 @@ export class LiveSapGateway implements SapGateway {
         BaseType: 1470000065, // Inventory Counting
         BaseEntry: input.countingEntry,
         BaseLine: l.lineNum,
+        ...when,
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };
     return { docEntry: doc.DocumentEntry, docNum: doc.DocumentNumber };
