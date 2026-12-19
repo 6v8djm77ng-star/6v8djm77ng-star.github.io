@@ -224,6 +224,7 @@ describe('items with no price in SAP (TEST_OIG 19.12)', () => {
     const lines = sap.postings[0]!.lines;
     expect(lines.find((l) => l.itemCode === 'OIG-1000')!.price).toBe(7);
     expect(lines.find((l) => l.itemCode === '1111')!.price).toBeUndefined();
+    expect(lines.every((l) => l.uomCode === 'ידני')).toBe(true); // the counting line's unit goes with every posting line
   });
 });
 

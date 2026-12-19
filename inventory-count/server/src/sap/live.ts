@@ -333,6 +333,7 @@ export class LiveSapGateway implements SapGateway {
         InWarehouseQuantity: number;
         Variance: number;
         LineStatus?: string;
+        UoMCode?: string;
       }[];
     };
     // A line already posted (closed) is never offered again: a retry after a partial posting must not post it twice.
@@ -369,6 +370,7 @@ export class LiveSapGateway implements SapGateway {
         inWhsQty: Number(l.InWarehouseQuantity ?? 0),
         variance: Number(l.Variance ?? 0),
         managed: managed.has(l.ItemCode),
+        ...(l.UoMCode ? { uomCode: String(l.UoMCode) } : {}),
         ...(byLastEvaluated ? { price: lastEvaluated.get(l.ItemCode) ?? 0, fallbackPrice: lastPurchase.get(l.ItemCode) ?? 0 } : {}),
       })),
     };
@@ -378,7 +380,7 @@ export class LiveSapGateway implements SapGateway {
     countingEntry: number;
     countDate: string;
     remarks: string;
-    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[];
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number; uomCode?: string }[];
   }) {
     const priceSource = await this.postingPriceSource();
     // TEST_OIG 19.12: "1470000405 [InventoryPostingLines.CountDate]" - the posting's count date/time may not be earlier
@@ -404,6 +406,7 @@ export class LiveSapGateway implements SapGateway {
         BaseEntry: input.countingEntry,
         BaseLine: l.lineNum,
         ...(l.price !== undefined && l.price > 0 ? { Price: l.price } : {}),
+        ...(l.uomCode ? { UoMCode: l.uomCode } : {}),
         ...when,
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };

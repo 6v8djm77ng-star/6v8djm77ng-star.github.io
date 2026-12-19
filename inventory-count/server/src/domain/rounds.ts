@@ -803,6 +803,7 @@ export class RoundService {
             itemCode: l.itemCode,
             warehouse: l.warehouse,
             countedQty: l.countedQty,
+            ...(l.uomCode ? { uomCode: l.uomCode } : {}),
             // neutral price only for a no-variance line SAP has no evaluated price for (see noPrice above)
             ...(l.variance === 0 && l.price !== undefined && !(l.price > 0) ? { price: l.fallbackPrice } : {}),
           })),

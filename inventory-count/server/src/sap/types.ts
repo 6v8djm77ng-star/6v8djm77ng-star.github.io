@@ -58,6 +58,9 @@ export interface CountingDocLine {
   /** Last purchase price: used ONLY for a line with no variance and no evaluated price (TEST_OIG 19.12: SAP refuses
    * such a line too). A line without a variance changes no stock value, so any positive price is neutral. */
   fallbackPrice?: number;
+  /** The counting line's unit of measure. SAP's own posting lines carry it; without it SAP refused the posting
+   * ("1470000825 UoM group of item ... has been changed", TEST_OIG 19.12). */
+  uomCode?: string;
 }
 
 export interface CountingDoc {
@@ -102,7 +105,7 @@ export interface SapGateway {
     countingEntry: number;
     countDate: string;
     remarks: string;
-    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number }[];
+    lines: { lineNum: number; itemCode: string; warehouse: string; countedQty: number; price?: number; uomCode?: string }[];
   }): Promise<{ docEntry: number; docNum: number }>;
   close(): Promise<void>;
 }

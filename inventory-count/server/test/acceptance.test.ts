@@ -423,7 +423,7 @@ describe('close for review, then two SAP steps by the authorised user only (Izik
     expect(sap.postings).toHaveLength(0);
     const posted = await mgr('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
     expect(posted.status, JSON.stringify(posted.body)).toBe(200);
-    expect(sap.postings[0]!.lines).toEqual([{ lineNum: 0, itemCode: '1111', warehouse: '151', countedQty: 33 }]);
+    expect(sap.postings[0]!.lines).toEqual([{ lineNum: 0, itemCode: '1111', warehouse: '151', countedQty: 33, uomCode: 'ידני' }]);
     expect((await mgr('GET', `/api/rounds/${roundId}`)).body.round).toMatchObject({ sapPostingNum: posted.body.docNum, sapPostedBy: 'מנהל מערכת' });
     expect((await mgr('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' })).status).toBe(409);
     expect(sap.postings).toHaveLength(1);
