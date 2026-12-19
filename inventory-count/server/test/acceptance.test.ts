@@ -255,6 +255,22 @@ describe('review flow and SAP document', () => {
     expect(res.rawPayload.subarray(0, 2).toString()).toBe('PK');
   });
 
+  it('exports the whole round as one workbook (summary + every report), managers only', async () => {
+    const admin = (await login('admin', '9999')).cookie;
+    const res = await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/export.xlsx`, headers: { cookie: admin } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-disposition']).toContain(`round-${roundId}-all-`);
+    const wb = new (await import('exceljs')).default.Workbook();
+    await wb.xlsx.load(res.rawPayload as unknown as ArrayBuffer);
+    const names = wb.worksheets.map((w) => w.name);
+    expect(names[0]).toBe('סיכום');
+    expect(names).toContain('דוח הפרשים');
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.length).toBeGreaterThan(12);
+    const counter = (await login('alice', '1111')).cookie;
+    expect((await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/export.xlsx`, headers: { cookie: counter } })).statusCode).toBe(403);
+  });
+
   it('auth: wrong PIN rejected, lockout after 5 failures, counters cannot manage users', async () => {
     for (let i = 0; i < 5; i++) {
       const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'bob', pin: '0000' } });

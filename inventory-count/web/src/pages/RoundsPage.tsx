@@ -1,6 +1,7 @@
 import { Box, Button, Paper, Skeleton, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import AddRounded from '@mui/icons-material/AddRounded';
 import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
+import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
 import { useQuery } from '@tanstack/react-query';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { api, type Round } from '../api/client';
@@ -50,6 +51,7 @@ export function RoundsPage() {
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>צילום מצב SAP</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>נפתח ע״י</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>מסמך SAP</TableCell>
+                  <TableCell align="left">ייצוא</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -71,6 +73,9 @@ export function RoundsPage() {
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{dateTime(r.snapshotAt)}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.createdBy}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.sapDocNum ? `#${r.sapDocNum}` : '—'}</TableCell>
+                    <TableCell align="left" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      {r.status === 'closed' && <ExportButton roundId={r.id} name={r.name} />}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -79,5 +84,22 @@ export function RoundsPage() {
         )}
       </Paper>
     </Stack>
+  );
+}
+
+/** One Excel workbook with the whole closed round: a summary sheet and every report. */
+export function ExportButton({ roundId, name, variant = 'text' }: { roundId: number; name: string; variant?: 'text' | 'outlined' }) {
+  return (
+    <Button
+      size="small"
+      variant={variant}
+      component="a"
+      href={`/api/rounds/${roundId}/export.xlsx`}
+      download
+      startIcon={<FileDownloadOutlined />}
+      aria-label={`ייצוא הסבב ${name} לאקסל`}
+    >
+      ייצוא לאקסל
+    </Button>
   );
 }

@@ -290,28 +290,68 @@ export class ReportService {
   }
 
   async build(roundId: number, type: ReportType): Promise<{ buffer: Buffer; filename: string }> {
-    const report = this.table(roundId, type);
-    const wb = new ExcelJS.Workbook();
-    wb.creator = 'Inventory Count';
-    wb.created = new Date();
-    for (const s of report.sections) {
-      const ws = wb.addWorksheet(s.name.replace(/[\\/*?:[\]]/g, '').slice(0, 31), {
-        views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }],
-      });
-      ws.columns = s.columns.map((c) => ({ header: c.header, key: c.key, width: c.width }));
-      s.rows.forEach((r) => ws.addRow(r));
-      const head = ws.getRow(1);
-      head.font = { bold: true };
-      head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7ECF3' } };
-      ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: s.columns.length } };
+    const wb = newWorkbook();
+    for (const s of this.table(roundId, type).sections) addSheet(wb, s);
+    const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    return { buffer, filename: `round-${roundId}-${type}-${stamp()}.xlsx` };
+  }
+
+  /** One workbook with every report of the round (a summary sheet first) – the "export to Excel" of a closed round. */
+  async buildAll(roundId: number): Promise<{ buffer: Buffer; filename: string }> {
+    const round = this.rounds.get(roundId);
+    const wb = newWorkbook();
+    const summary: ReportSection = {
+      name: 'סיכום',
+      columns: [
+        { key: 'k', header: 'שדה', width: 26 },
+        { key: 'v', header: 'ערך', width: 50 },
+      ],
+      rows: [
+        { k: 'סבב', v: `#${round.id} – ${round.name}` },
+        { k: 'מחסנים', v: round.warehouses.join(', ') },
+        { k: 'סטטוס', v: STATUS_HE[round.status] },
+        { k: 'צילום מצב SAP', v: fmtDate(round.snapshotAt) },
+        { k: 'נפתח ע״י', v: round.createdBy },
+        { k: 'נסגר', v: round.closedAt ? fmtDate(round.closedAt) : '' },
+        { k: 'מסמך ספירה ב-SAP', v: round.sapDocNum ?? '' },
+        { k: 'מסמך עדכון מלאי ב-SAP', v: round.sapPostingNum ?? '' },
+        { k: 'הופק', v: fmtDate(new Date().toISOString()) },
+      ],
+    };
+    addSheet(wb, summary);
+    for (const type of Object.keys(REPORTS) as ReportType[]) {
+      for (const s of this.table(roundId, type).sections) addSheet(wb, s);
     }
     const buffer = Buffer.from(await wb.xlsx.writeBuffer());
-    const stamp = new Date().toISOString().slice(0, 10);
-    return { buffer, filename: `round-${roundId}-${type}-${stamp}.xlsx` };
+    return { buffer, filename: `round-${roundId}-all-${stamp()}.xlsx` };
   }
 }
 
 function fmtDate(iso: string | null | undefined) {
   if (!iso) return '';
   return new Date(iso).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' });
+}
+
+const STATUS_HE = { open: 'פתוח', paused: 'מושהה', review: 'בבדיקה', closed: 'סגור' } as const;
+const stamp = () => new Date().toISOString().slice(0, 10);
+
+function newWorkbook(): ExcelJS.Workbook {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Inventory Count';
+  wb.created = new Date();
+  return wb;
+}
+
+/** A sheet per section; Excel sheet names are max 31 chars, without \\ / * ? : [ ], and unique per workbook. */
+function addSheet(wb: ExcelJS.Workbook, s: ReportSection): void {
+  const base = s.name.replace(/[\\/*?:[\]]/g, '').slice(0, 31) || 'גיליון';
+  let name = base;
+  for (let n = 2; wb.getWorksheet(name); n++) name = `${base.slice(0, 31 - String(n).length - 1)} ${n}`;
+  const ws = wb.addWorksheet(name, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
+  ws.columns = s.columns.map((c) => ({ header: c.header, key: c.key, width: c.width }));
+  s.rows.forEach((r) => ws.addRow(r));
+  const head = ws.getRow(1);
+  head.font = { bold: true };
+  head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7ECF3' } };
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: s.columns.length } };
 }

@@ -341,6 +341,14 @@ export async function buildApp(opts: {
   app.get('/api/rounds/:id/report-data/:type', manager, async (req) => {
     return s.reports.table(roundId(req), (req.params as { type: string }).type as ReportType);
   });
+  app.get('/api/rounds/:id/export.xlsx', manager, async (req, reply: FastifyReply) => {
+    const { buffer, filename } = await s.reports.buildAll(roundId(req));
+    reply
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'no-store');
+    return reply.send(buffer);
+  });
   app.get('/api/rounds/:id/reports/:type', manager, async (req, reply: FastifyReply) => {
     const type = (req.params as { type: string }).type as ReportType;
     const { buffer, filename } = await s.reports.build(roundId(req), type);

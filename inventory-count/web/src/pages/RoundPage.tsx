@@ -13,6 +13,7 @@ import { ItemsTab } from './round/ItemsTab';
 import { ExceptionsTab } from './round/ExceptionsTab';
 import { TeamTab } from './round/TeamTab';
 import { CloseTab } from './round/CloseTab';
+import { ExportButton } from './RoundsPage';
 import { ReviewClosePanel } from './round/ReviewClosePanel';
 import { FinishCountDialog } from './round/FinishCountDialog';
 import { useState } from 'react';
@@ -72,6 +73,7 @@ export function RoundPage() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          {round.status === 'closed' && <ExportButton roundId={round.id} name={round.name} variant="outlined" />}
           {round.status !== 'closed' && (
             <Button variant="outlined" startIcon={<QrCodeScannerRounded />} component={RouterLink} to={`/count/${round.id}`}>
               מסך ספירה
