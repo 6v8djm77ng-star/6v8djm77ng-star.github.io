@@ -195,6 +195,23 @@ describe('SAP quantity in the counting document differs from the snapshot (TEST_
   });
 });
 
+describe('items with no price in SAP (TEST_OIG 19.12)', () => {
+  it('a line with a variance and no price is left for Maly; the rest is posted', async () => {
+    await count(k1, '1111', 30);
+    await count(k1, 'OIG-1000', 5);
+    await closeRound();
+    sap.noPrice.add('151|1111');
+    expect((await maly('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    const pv = (await maly('GET', `/api/rounds/${roundId}/posting-preview`)).body;
+    expect(pv.noPrice.map((l: { itemCode: string }) => l.itemCode)).toEqual(['1111']);
+    const posted = await maly('POST', `/api/rounds/${roundId}/post-to-sap`, { confirmed: true, confirmText: 'עדכון מלאי' });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+    expect(sap.postings[0]!.lines.map((l) => l.itemCode)).toEqual(['OIG-1000']);
+    const round = (await admin('GET', `/api/rounds/${roundId}`)).body.round;
+    expect(round.sapManualLines).toMatchObject([{ itemCode: '1111', reason: 'noprice' }]);
+  });
+});
+
 describe('recounts and approvals', () => {
   it('a recount can be asked only in review', async () => {
     await count(k1, '1111', 3);

@@ -52,6 +52,9 @@ export interface CountingDocLine {
   variance: number;
   /** Serial- or batch-managed: posting a variance needs the exact serials/batches. */
   managed: boolean;
+  /** The price SAP will value the posting line at, when known (last evaluated price). SAP refuses a line with a
+   * variance and no positive price ("234000027 Specify a price that is positive"). */
+  price?: number;
 }
 
 export interface CountingDoc {

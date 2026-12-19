@@ -83,7 +83,7 @@ export interface Round {
     inWhsQty: number;
     variance: number;
     /** 'mismatch' = SAP's qty in the counting document differed from the frozen snapshot; otherwise a serial item */
-    reason?: 'serial' | 'mismatch';
+    reason?: 'serial' | 'mismatch' | 'noprice';
     snapshotQty?: number;
   }[];
   /** counted items that moved in SAP after the snapshot: not updated automatically */

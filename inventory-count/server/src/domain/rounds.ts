@@ -50,7 +50,7 @@ export interface ManualLine {
   variance: number;
   /** 'serial' (default, older rows) = serial/batch item with a variance; 'mismatch' = SAP's in-warehouse qty in the
    * counting document differs from the frozen snapshot the count was approved against */
-  reason?: 'serial' | 'mismatch';
+  reason?: 'serial' | 'mismatch' | 'noprice';
   /** the frozen snapshot qty, for 'mismatch' */
   snapshotQty?: number;
 }
@@ -736,8 +736,11 @@ export class RoundService {
     const movedNow = doc.lines.filter(isMoved);
     const mismatch = doc.lines.filter((l) => !isMoved(l) && isMismatch(l));
     const rest = doc.lines.filter((l) => !isMoved(l) && !isMismatch(l));
-    const post = rest.filter((l) => !(l.managed && l.variance !== 0));
     const manual = rest.filter((l) => l.managed && l.variance !== 0);
+    // TEST_OIG 19.12: SAP refuses the whole posting when one line has a variance and no positive price to value it
+    // ("234000027 Specify a price that is positive"). Valuing such stock is an accounting decision: left for Maly.
+    const noPrice = rest.filter((l) => !(l.managed && l.variance !== 0) && l.variance !== 0 && l.price !== undefined && !(l.price > 0));
+    const post = rest.filter((l) => !(l.managed && l.variance !== 0) && !noPrice.includes(l));
     const withName = (l: (typeof doc.lines)[number]) => {
       const s = snapOf(l);
       return { ...l, itemName: s?.item_name ?? '', snapshotQty: s?.sap_qty ?? 0 };
@@ -750,6 +753,8 @@ export class RoundService {
       manual: manual.map(withName),
       /** SAP's in-warehouse qty differs from the frozen snapshot: not posted automatically */
       mismatch: mismatch.map(withName),
+      /** variance with no price in SAP to value it: not posted automatically */
+      noPrice: noPrice.map(withName),
       /** lines of the document whose item moved in SAP after the snapshot: not posted automatically */
       moved: movedNow.map(withName),
       unitsUp: post.filter((l) => l.variance > 0).reduce((t, l) => t + l.variance, 0),
@@ -780,7 +785,7 @@ export class RoundService {
       const preview = await this.postingPreview(actor, roundId);
       if (!preview.open) throw new AppError('CONFLICT', `מסמך הספירה ${preview.docNum} כבר סגור ב-SAP`);
       if (preview.post.length === 0) {
-        throw new AppError('VALIDATION', 'אין שורות שאפשר לעדכן אוטומטית. את הפריטים עם מס"ד, שזזו ב-SAP או שהכמות שלהם ב-SAP שונה מהצילום יש לעדכן ידנית.');
+        throw new AppError('VALIDATION', 'אין שורות שאפשר לעדכן אוטומטית. את הפריטים עם מס"ד, שזזו ב-SAP, שהכמות שלהם ב-SAP שונה מהצילום או שאין להם מחיר ב-SAP יש לעדכן ידנית.');
       }
       let doc;
       try {
@@ -817,6 +822,14 @@ export class RoundService {
           variance,
           reason: 'mismatch' as const,
           snapshotQty,
+        })),
+        ...preview.noPrice.map(({ itemCode, warehouse, countedQty, inWhsQty, variance }) => ({
+          itemCode,
+          warehouse,
+          countedQty,
+          inWhsQty,
+          variance,
+          reason: 'noprice' as const,
         })),
       ];
       const movedAtPost: MovedLine[] = preview.moved

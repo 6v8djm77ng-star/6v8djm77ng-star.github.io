@@ -339,15 +339,21 @@ export class LiveSapGateway implements SapGateway {
     const lines = (doc.InventoryCountingLines ?? []).filter((l) => !/clos/i.test(String(l.LineStatus ?? '')));
     // READ-ONLY: which items need serials/batches to post a variance.
     const managed = new Set<string>();
+    const lastEvaluated = new Map<string, number>();
+    const byLastEvaluated = (await this.postingPriceSource()) === 'ippsLastEvaluatedPrice';
     const codes = [...new Set(lines.map((l) => l.ItemCode))];
     for (let i = 0; i < codes.length; i += 500) {
       const req = await this.request();
       const chunk = codes.slice(i, i + 500);
       chunk.forEach((c, j) => req.input(`c${j}`, sql.NVarChar(50), c));
       const res = await req.query(
-        `SELECT ItemCode FROM OITM WITH (NOLOCK) WHERE (ManSerNum = 'Y' OR ManBtchNum = 'Y') AND ItemCode IN (${chunk.map((_, j) => `@c${j}`).join(',')})`,
+        `SELECT ItemCode, CASE WHEN ManSerNum = 'Y' OR ManBtchNum = 'Y' THEN 1 ELSE 0 END AS Managed, ISNULL(LstEvlPric, 0) AS LstEvlPric
+           FROM OITM WITH (NOLOCK) WHERE ItemCode IN (${chunk.map((_, j) => `@c${j}`).join(',')})`,
       );
-      for (const r of res.recordset as { ItemCode: string }[]) managed.add(String(r.ItemCode));
+      for (const r of res.recordset as { ItemCode: string; Managed: number; LstEvlPric: number }[]) {
+        if (r.Managed) managed.add(String(r.ItemCode));
+        lastEvaluated.set(String(r.ItemCode), Number(r.LstEvlPric));
+      }
     }
     return {
       docEntry: doc.DocumentEntry,
@@ -361,6 +367,7 @@ export class LiveSapGateway implements SapGateway {
         inWhsQty: Number(l.InWarehouseQuantity ?? 0),
         variance: Number(l.Variance ?? 0),
         managed: managed.has(l.ItemCode),
+        ...(byLastEvaluated ? { price: lastEvaluated.get(l.ItemCode) ?? 0 } : {}),
       })),
     };
   }

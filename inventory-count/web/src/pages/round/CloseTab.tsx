@@ -177,6 +177,8 @@ interface PostingPreview {
   manual: PostLine[];
   /** SAP's in-warehouse qty in the counting document differs from the frozen snapshot: not posted automatically */
   mismatch: PostLine[];
+  /** variance with no price in SAP: not posted automatically */
+  noPrice: PostLine[];
   moved: PostLine[];
   unitsUp: number;
   unitsDown: number;
@@ -294,8 +296,11 @@ function SapTransfer({ round }: { round: Round }) {
             <Alert severity="success">
               המלאי עודכן ב-SAP · מסמך עדכון ספירה {round.sapPostingNum} · {round.sapPostedBy ?? ''} · {dateTime(round.sapPostedAt)}
             </Alert>
-            {round.sapManualLines.some((l) => l.reason !== 'mismatch') && (
-              <ManualLines lines={round.sapManualLines.filter((l) => l.reason !== 'mismatch')} docNum={round.sapDocNum} />
+            {round.sapManualLines.some((l) => !l.reason || l.reason === 'serial') && (
+              <ManualLines lines={round.sapManualLines.filter((l) => !l.reason || l.reason === 'serial')} docNum={round.sapDocNum} />
+            )}
+            {round.sapManualLines.some((l) => l.reason === 'noprice') && (
+              <ManualLines lines={round.sapManualLines.filter((l) => l.reason === 'noprice')} docNum={round.sapDocNum} noPrice />
             )}
             {round.sapManualLines.some((l) => l.reason === 'mismatch') && (
               <MismatchLines lines={round.sapManualLines.filter((l) => l.reason === 'mismatch')} docNum={round.sapDocNum} />
@@ -318,6 +323,7 @@ function SapTransfer({ round }: { round: Round }) {
             </Typography>
             {p.mismatch.length > 0 && <MismatchLines lines={p.mismatch} docNum={p.docNum} pending />}
             {p.manual.length > 0 && <ManualLines lines={p.manual} docNum={p.docNum} pending />}
+            {p.noPrice.length > 0 && <ManualLines lines={p.noPrice} docNum={p.docNum} pending noPrice />}
             {p.moved.length > 0 && (
               <Alert severity="warning">
                 {num(p.moved.length)} פריטים זזו ב-SAP אחרי שמסמך הספירה נוצר (מכירה, קליטה או העברה). הם לא יעודכנו אוטומטית, כדי לא לבטל את
@@ -405,17 +411,26 @@ function ManualLines({
   lines,
   docNum,
   pending,
+  noPrice,
 }: {
   lines: { itemCode: string; warehouse: string; countedQty: number; inWhsQty: number; variance: number; itemName?: string }[];
   docNum: number | null;
   pending?: boolean;
+  noPrice?: boolean;
 }) {
   return (
     <Stack spacing={1}>
-      <Alert severity="warning">
-        {num(lines.length)} פריטים עם מס״ד והפרש {pending ? 'לא יעודכנו אוטומטית' : 'לא עודכנו אוטומטית'}: ב-SAP צריך לבחור אילו מס״דים
-        נכנסים או יוצאים. יש לעדכן אותם ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
-      </Alert>
+      {noPrice ? (
+        <Alert severity="warning">
+          ל-{num(lines.length)} פריטים עם הפרש אין מחיר ב-SAP, ו-SAP לא מעדכן מלאי בלי מחיר. הם {pending ? 'לא יעודכנו' : 'לא עודכנו'}{' '}
+          אוטומטית. יש לקבוע להם מחיר ולעדכן ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
+        </Alert>
+      ) : (
+        <Alert severity="warning">
+          {num(lines.length)} פריטים עם מס״ד והפרש {pending ? 'לא יעודכנו אוטומטית' : 'לא עודכנו אוטומטית'}: ב-SAP צריך לבחור אילו מס״דים
+          נכנסים או יוצאים. יש לעדכן אותם ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
+        </Alert>
+      )}
       <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
         <Table size="small">
           <TableHead>

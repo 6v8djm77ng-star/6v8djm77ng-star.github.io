@@ -145,7 +145,8 @@ export class MockSapGateway implements SapGateway {
       lines: doc.lines.map((l, lineNum) => {
         const row = this.rows.find((r) => r.itemCode === l.itemCode && r.warehouse === l.warehouse);
         const inWhsQty = this.journalQty.get(`${l.warehouse}|${l.itemCode}`) ?? row?.onHand ?? 0;
-        return { lineNum, ...l, inWhsQty, variance: l.countedQty - inWhsQty, managed: !!row?.serials?.length };
+        const price = this.noPrice.has(`${l.warehouse}|${l.itemCode}`) ? 0 : 10;
+        return { lineNum, ...l, inWhsQty, variance: l.countedQty - inWhsQty, managed: !!row?.serials?.length, price };
       }),
     };
   }
@@ -169,6 +170,8 @@ export class MockSapGateway implements SapGateway {
   /** Test helper: SAP's stock journal disagrees with the stored stock (TEST_OIG 19.12), so the counting document's
    * in-warehouse qty differs from the snapshot although nothing moved. */
   readonly journalQty = new Map<string, number>();
+  /** Test helper: items with no price in SAP (no last evaluated price). */
+  readonly noPrice = new Set<string>();
 
   /** Test/demo helper: simulate a stock transaction in SAP (breaks the freeze). */
   simulateMovement(itemCode: string, warehouse: string, qty: number) {

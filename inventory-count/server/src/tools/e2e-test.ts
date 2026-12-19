@@ -749,7 +749,7 @@ async function stageSap() {
   section('posting preview (Maly)');
   const pv = await maly.get(`/api/rounds/${st.roundId}/posting-preview`);
   check('posting preview reads the document back from SAP', ok200(pv) && pv.body.open === true, why(pv));
-  const allLines: any[] = [...(pv.body.post ?? []), ...(pv.body.mismatch ?? []), ...(pv.body.manual ?? []), ...(pv.body.moved ?? [])];
+  const allLines: any[] = [...(pv.body.post ?? []), ...(pv.body.mismatch ?? []), ...(pv.body.noPrice ?? []), ...(pv.body.manual ?? []), ...(pv.body.moved ?? [])];
   const byCode = new Map<string, any>(allLines.map((l: any) => [l.itemCode, l]));
   const mm: any[] = pv.body.mismatch ?? [];
   check(
@@ -761,7 +761,7 @@ async function stageSap() {
   check('every line in SAP has the approved quantity', wrong.length === 0, wrong.map((w) => `${w.code}: SAP ${byCode.get(w.code)?.countedQty} expected ${w.exp}`).join('; '));
   const leaked = st.items.filter((i) => i.exp === null && byCode.has(i.code));
   check('uncounted items are not in the SAP document', leaked.length === 0, leaked.map((l) => l.code).join(','));
-  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}, SAP qty differs from snapshot ${mm.length}, moved in SAP ${pv.body.moved?.length ?? 0}, posted automatically ${pv.body.post?.length ?? 0}`);
+  console.log(`INFO  units up ${pv.body.unitsUp}, units down ${pv.body.unitsDown}, manual (serial) lines ${pv.body.manual?.length ?? 0}, SAP qty differs from snapshot ${mm.length}, no price in SAP ${pv.body.noPrice?.length ?? 0}, moved in SAP ${pv.body.moved?.length ?? 0}, posted automatically ${pv.body.post?.length ?? 0}`);
   for (const l of mm.slice(0, 15)) console.log(`      ${l.itemCode}: snapshot ${l.snapshotQty}, SAP in document ${l.inWhsQty}, counted ${l.countedQty}`);
   if (failed > 0) {
     console.log('STOP  a check failed above: the stock posting is NOT done. The counting document stays open in SAP (it changes no stock).');
@@ -779,6 +779,18 @@ async function stageSap() {
     return finish();
   }
   check('Maly posts the stock update', ok200(posted), why(posted));
+  if (!ok200(posted) && LIVE) {
+    // the browser never sees SAP's raw error; read it from this instance's own log (READ-ONLY)
+    try {
+      const D = (await import('better-sqlite3')).default;
+      const db = new D('data/inventory.db', { readonly: true });
+      const r = db.prepare("SELECT details FROM audit_log WHERE action='round.sap_post_failed' ORDER BY id DESC LIMIT 1").get() as { details?: string } | undefined;
+      db.close();
+      if (r?.details) console.log('      SAP said: ' + String(r.details).replace(/\\n/g, ' ').replace(/\s+/g, ' ').slice(0, 400));
+    } catch {
+      /* the log is optional here */
+    }
+  }
   check('double click on "update stock": exactly one posting', posts.filter(ok200).length === 1, posts.map(why).join(' | '));
   if (!ok200(posted)) return finish();
   st.postedDoc = posted.body.docNum;
