@@ -4,7 +4,7 @@
 #   -Step install : download PG17 binaries, init data dir, register service, create role crm_app + db crm
 #   -Step copy    : read-only dump of Neon -> restore into local db crm (wiped first) -> per-table row compare
 # The CRM keeps running on Neon during both steps. Cutover (.env switch) is a separate, later step.
-param([switch]$Apply, [ValidateSet('install','copy')][string]$Step = 'install')
+param([switch]$Apply, [ValidateSet('install','copy','cutover','backup')][string]$Step = 'install')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ($env:COMPUTERNAME -notmatch 'SERVER2025') { throw 'run on SERVER2025' }
@@ -99,17 +99,13 @@ if ($Step -eq 'install') {
   return
 }
 
-if ($Step -eq 'copy') {
-  if (-not (Get-Service $Svc -ErrorAction SilentlyContinue)) { throw 'run -Step install first' }
-  $neon = Get-NeonUrl
+# Dump Neon -> wipe + restore local crm -> compare row counts. $Strict: counts must be identical (CRM stopped).
+function Copy-FromNeon([string]$neon, [bool]$Strict) {
+  $script:CopyOk = $false
   $f = "$Work\crm.dump"
-  'will: dump Neon (read-only) to ' + $f + ', wipe local db crm on port ' + $Port + ', restore, compare row counts per table'
-  'the CRM keeps writing to Neon meanwhile - busy tables may show Neon a few rows ahead; that is expected'
-  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
-
   $t0 = Get-Date
   & "$Bin\pg_dump.exe" -Fc --no-owner --no-acl -f $f -d $neon
-  if ($LASTEXITCODE) { throw 'pg_dump failed' }
+  if ($LASTEXITCODE) { 'pg_dump FAILED'; return }
   'dump: {0:N0} MB in {1:N0}s' -f ((Get-Item $f).Length / 1MB), ((Get-Date) - $t0).TotalSeconds
   Invoke-Local 'postgres' 'postgres' 'drop database if exists crm with (force); create database crm owner crm_app;'
   $t1 = Get-Date
@@ -119,7 +115,6 @@ if ($Step -eq 'copy') {
   & "$Bin\pg_restore.exe" --no-owner --no-acl -j 4 -h 127.0.0.1 -p $Port -U crm_app -d crm $f 2>&1 | ForEach-Object { "  restore: $_" }
   $rc = $LASTEXITCODE; $ErrorActionPreference = 'Stop'; Remove-Item Env:PGPASSWORD
   'restore exit code {0} in {1:N0}s' -f $rc, ((Get-Date) - $t1).TotalSeconds
-
   $loc = @{}; Invoke-Local 'crm_app' 'crm' $CountSql | ForEach-Object { $a = $_ -split '\|'; $loc[$a[0]] = [long]$a[1] }
   $nrows = $CountSql | & "$Bin\psql.exe" -X -q -At -F '|' -d $neon -f -
   $neonC = @{}; $nrows | ForEach-Object { $a = $_ -split '\|'; $neonC[$a[0]] = [long]$a[1] }
@@ -127,10 +122,135 @@ if ($Step -eq 'copy') {
   foreach ($k in ($neonC.Keys | Sort-Object)) {
     $n = $neonC[$k]; $l = if ($loc.ContainsKey($k)) { $loc[$k] } else { -1 }
     if ($l -eq -1) { "  MISSING locally: $k ($n rows)"; $bad++ }
-    elseif ($l -gt $n -or ($n - $l) -gt 50) { "  MISMATCH $k  neon=$n local=$l"; $bad++ }
+    elseif ($n -ne $l -and ($Strict -or $l -gt $n -or ($n - $l) -gt 50)) { "  MISMATCH $k  neon=$n local=$l"; $bad++ }
     elseif ($n -ne $l) { "  drift    $k  neon=$n local=$l (new rows written during copy)"; $drift++ }
   }
   foreach ($k in $loc.Keys) { if (-not $neonC.ContainsKey($k)) { "  EXTRA locally: $k"; $bad++ } }
+  if ($neonC.Count -eq 0) { '  could not count rows on Neon'; $bad++ }
   'tables neon={0} local={1}  rows neon={2:N0} local={3:N0}  drift tables={4}' -f $neonC.Count, $loc.Count, ($neonC.Values | Measure-Object -Sum).Sum, ($loc.Values | Measure-Object -Sum).Sum, $drift
-  if ($bad -eq 0 -and $rc -eq 0) { 'TEST COPY OK' } else { "TEST COPY NOT OK: $bad problem(s), restore exit $rc" }
+  $script:CopyOk = ($bad -eq 0 -and $rc -eq 0)
+}
+
+if ($Step -eq 'copy') {
+  if (-not (Get-Service $Svc -ErrorAction SilentlyContinue)) { throw 'run -Step install first' }
+  $neon = Get-NeonUrl
+  'will: dump Neon (read-only), wipe local db crm on port ' + $Port + ', restore, compare row counts per table'
+  'the CRM keeps writing to Neon meanwhile - busy tables may show Neon a few rows ahead; that is expected'
+  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
+  Copy-FromNeon $neon $false
+  if ($script:CopyOk) { 'TEST COPY OK' } else { 'TEST COPY NOT OK' }
+  return
+}
+
+# ---------------- cutover: CRM moves from Neon to local (after hours, ~5 min downtime) ----------------
+$CrmSvc   = 'oig-fsa'
+$DbKeys   = 'DATABASE_URL','DATABASE_URL_UNPOOLED','DATABASE_URL_DIRECT','POSTGRES_URL','POSTGRES_PRISMA_URL','POSTGRES_URL_NON_POOLING','POSTGRES_URL_NO_SSL'
+$PartKeys = @{ PGHOST='127.0.0.1'; PGHOST_UNPOOLED='127.0.0.1'; POSTGRES_HOST='127.0.0.1'; PGUSER='crm_app'; POSTGRES_USER='crm_app'; PGDATABASE='crm'; POSTGRES_DATABASE='crm'; PGPORT="$Port" }
+$PwKeys   = 'PGPASSWORD','POSTGRES_PASSWORD'
+
+if ($Step -eq 'cutover') {
+  if (-not (Get-Service $Svc -ErrorAction SilentlyContinue)) { throw 'run -Step install first' }
+  $neon = Get-NeonUrl
+  $lines = Get-Content $EnvF -Encoding UTF8
+  $keysFound = @(); $unknown = @()
+  foreach ($l in $lines) {
+    if ($l -notmatch '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') { continue }
+    $k = $Matches[1]; $v = $Matches[2]
+    if ($DbKeys -contains $k -or $PartKeys.ContainsKey($k) -or $PwKeys -contains $k) { $keysFound += $k }
+    elseif ($v -match 'neon\.tech|npg_') { $unknown += $k }
+  }
+  $tasks = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'OIG FSA*' -and $_.State -ne 'Disabled' })
+  'CRM service: ' + (Get-Service $CrmSvc).Status
+  $h0 = try { (Invoke-WebRequest http://127.0.0.1:4995/api/health -UseBasicParsing -TimeoutSec 10).Content } catch { 'ERR ' + $_.Exception.Message }
+  'CRM health now (on Neon): ' + $h0
+  if ($h0 -notmatch '"ok"\s*:\s*true') { 'STOP: /api/health does not report ok on Neon - cannot use it to verify the cutover. Tell Claude.'; return }
+  '.env keys to switch to local: ' + ($keysFound -join ', ')
+  'scheduled tasks paused during cutover: ' + (($tasks | ForEach-Object TaskName) -join ', ')
+  # Other apps on this server that still point at Neon (names only)
+  $others = Get-ChildItem C:\apps -Directory | Where-Object { $_.Name -notmatch '\.bak-|_previous-|^_backups$|^backups$|^facebook-service-agent$' } | ForEach-Object {
+    Get-ChildItem $_.FullName -File -Force -Recurse -Depth 2 -Include '.env*','*.json','*.cjs','*.ps1','*.cmd' -ErrorAction SilentlyContinue |
+      Where-Object { $_.FullName -notmatch '\\node_modules\\' -and $_.Length -lt 2MB } |
+      Where-Object { Select-String -Path $_.FullName -Pattern 'neon\.tech' -Quiet -ErrorAction SilentlyContinue } | ForEach-Object FullName }
+  if ($others) { 'OTHER FILES STILL POINTING AT NEON (they keep using Neon after cutover):'; $others | ForEach-Object { "  $_" } } else { 'other files pointing at Neon: none' }
+  if ($unknown) { 'STOP: unknown .env keys reference Neon: ' + ($unknown -join ', ') + ' - tell Claude'; return }
+  if (-not ($keysFound | Where-Object { $_ -eq 'DATABASE_URL' })) { 'STOP: DATABASE_URL not found in .env'; return }
+  'expected downtime: ~2-5 min. Rollback is automatic if the CRM does not come back healthy.'
+  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply (after hours)'; return }
+
+  $ts = Get-Date -Format yyyyMMddHHmmss
+  $bak = "$EnvF.bak-neon-$ts"
+  function Resume-Crm { Start-Service $CrmSvc -ErrorAction SilentlyContinue; foreach ($t in $tasks) { Enable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath | Out-Null } }
+  'pausing ' + $tasks.Count + ' scheduled tasks, stopping ' + $CrmSvc
+  foreach ($t in $tasks) { Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath | Out-Null }
+  Stop-Service $CrmSvc -Force; Start-Sleep 3
+  if ((Get-Service $CrmSvc).Status -ne 'Stopped') { 'STOP: CRM did not stop'; Resume-Crm; return }
+
+  'final copy (CRM stopped - counts must match exactly)'
+  try { Copy-FromNeon $neon $true } catch { "ERROR during copy: $($_.Exception.Message)"; $script:CopyOk = $false }
+  if (-not $script:CopyOk) { 'FINAL COPY NOT OK - CRM restarted on Neon, nothing switched'; Resume-Crm; return }
+
+  try {
+  Copy-Item $EnvF $bak
+  $pw = Read-Secret 'crm_app'
+  $url = "postgresql://crm_app:$pw@127.0.0.1:$Port/crm?schema=public"
+  $out = foreach ($l in $lines) {
+    if ($l -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=') {
+      $k = $Matches[1]
+      if ($DbKeys -contains $k) { "$k=""$url"""; continue }
+      if ($PartKeys.ContainsKey($k)) { "$k=""$($PartKeys[$k])"""; continue }
+      if ($PwKeys -contains $k) { "$k=""$pw"""; continue }
+    }
+    $l
+  }
+  if (-not ($out | Where-Object { $_ -like 'DATABASE_URL_UNPOOLED=*' })) { $out += "DATABASE_URL_UNPOOLED=""$url""" }
+  [IO.File]::WriteAllText("$EnvF.tmp", (($out -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+  Move-Item "$EnvF.tmp" $EnvF -Force
+  Remove-Variable pw, url
+  '.env switched (backup ' + $bak + '), starting CRM'
+  Start-Service $CrmSvc
+  $ok = $false
+  foreach ($i in 1..24) {
+    Start-Sleep 5
+    try { $r = Invoke-WebRequest http://127.0.0.1:4995/api/health -UseBasicParsing -TimeoutSec 5; if ($r.Content -match '"ok"\s*:\s*true') { $ok = $true; break } } catch {}
+  }
+  $conns = Invoke-Local 'postgres' 'postgres' "select count(*) from pg_stat_activity where datname='crm' and usename='crm_app';"
+  if ($ok -and [int]$conns -gt 0) {
+    foreach ($t in $tasks) { Enable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath | Out-Null }
+    "CUTOVER OK: CRM healthy on local PostgreSQL after $($i*5)s, $conns connection(s). Tasks resumed."
+    "rollback (loses anything written since now): Stop-Service $CrmSvc; Copy-Item '$bak' '$EnvF' -Force; Start-Service $CrmSvc"
+  } else {
+    "CRM NOT healthy on local DB (health=$ok, connections=$conns) - ROLLING BACK to Neon"
+    Stop-Service $CrmSvc -Force; Copy-Item $bak $EnvF -Force; Resume-Crm
+    'rolled back: CRM on Neon again'
+  }
+  } catch {
+    "ERROR after stop: $($_.Exception.Message) - ROLLING BACK to Neon"
+    Stop-Service $CrmSvc -Force -ErrorAction SilentlyContinue
+    if (Test-Path $bak) { Copy-Item $bak $EnvF -Force }
+    Resume-Crm; 'rolled back: CRM on Neon again'
+  }
+  return
+}
+
+# ---------------- nightly backup task ----------------
+if ($Step -eq 'backup') {
+  $dir = 'C:\apps\backups\crm-db'
+  $task = 'OIG CRM DB backup'
+  $cmd = @"
+`$ErrorActionPreference='Stop'; `$env:PGPASSWORD=(Get-Content '$Sec\crm_app.pw' -Raw).Trim()
+`$f='$dir\crm-'+(Get-Date -Format yyyyMMdd-HHmm)+'.dump'
+& '$Bin\pg_dump.exe' -Fc --no-owner --no-acl -h 127.0.0.1 -p $Port -U crm_app -d crm -f `$f
+if (`$LASTEXITCODE) { throw 'pg_dump failed' }
+Get-ChildItem '$dir' -Filter 'crm-*.dump' | Sort-Object Name -Descending | Select-Object -Skip 14 | Remove-Item
+"@
+  "will: create $dir, script $dir\backup.ps1, task '$task' daily 02:17 as SYSTEM, keep 14 dumps"
+  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
+  New-Item -ItemType Directory -Force $dir | Out-Null; Lock-Dir $dir
+  [IO.File]::WriteAllText("$dir\backup.ps1", $cmd)
+  $a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$dir\backup.ps1`""
+  $t = New-ScheduledTaskTrigger -Daily -At '02:17'
+  Register-ScheduledTask -TaskName $task -Action $a -Trigger $t -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+  Start-ScheduledTask $task; Start-Sleep 20
+  $last = Get-ChildItem $dir -Filter 'crm-*.dump' | Sort-Object Name -Descending | Select-Object -First 1
+  if ($last) { 'BACKUP OK: {0} ({1:N0} MB)' -f $last.Name, ($last.Length/1MB) } else { 'no dump yet - check: Get-ScheduledTaskInfo "' + $task + '"' }
 }
