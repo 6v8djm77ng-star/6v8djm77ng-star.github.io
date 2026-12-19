@@ -18,7 +18,12 @@ $Svc  = 'oig-crm-postgres'
 $Port = 5433
 $EnvF = 'C:\apps\facebook-service-agent\.env'
 
-function Lock-Dir($p) { icacls $p /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null }
+# initdb/pg_ctl drop the Administrators group from their token, so the running admin user is granted by name too.
+function Lock-Dir($p) {
+  $me = "$($env:USERDOMAIN)\$($env:USERNAME)"
+  icacls $p /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' "${me}:(OI)(CI)F" | Out-Null
+  Get-ChildItem $p -File | ForEach-Object { icacls $_.FullName /grant "${me}:F" | Out-Null }
+}
 function New-Secret { $b = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) }
 function Read-Secret($n) { (Get-Content "$Sec\$n.pw" -Raw).Trim() }
 function Invoke-Local($user, $db, $sql) {
@@ -39,6 +44,7 @@ $CountSql = "select table_name, (xpath('/row/c/text()', query_to_xml(format('sel
 if ($Step -eq 'install') {
   if (Get-Service $Svc -ErrorAction SilentlyContinue) { "already installed: $Svc ($((Get-Service $Svc).Status))"; return }
   if (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue) { throw "port $Port already in use" }
+  if ((Test-Path $Data) -and -not (Test-Path "$Data\PG_VERSION") -and -not (Get-ChildItem $Data -Force)) { Remove-Item $Data }
   if (Test-Path $Data) { throw "$Data already exists - not overwriting" }
   [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
   $url = $null
