@@ -4,7 +4,7 @@
 #   -Step install : download PG17 binaries, init data dir, register service, create role crm_app + db crm
 #   -Step copy    : read-only dump of Neon -> restore into local db crm (wiped first) -> per-table row compare
 # The CRM keeps running on Neon during both steps. Cutover (.env switch) is a separate, later step.
-param([switch]$Apply, [ValidateSet('install','copy','cutover','backup')][string]$Step = 'install')
+param([switch]$Apply, [ValidateSet('install','copy','cutover','backup','offsite-prep','offsite')][string]$Step = 'install')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ($env:COMPUTERNAME -notmatch 'SERVER2025') { throw 'run on SERVER2025' }
@@ -278,4 +278,58 @@ Get-ChildItem '$dir' -Filter 'crm-*.dump' | Sort-Object Name -Descending | Selec
   Start-ScheduledTask $task; Start-Sleep 20
   $last = Get-ChildItem $dir -Filter 'crm-*.dump' | Sort-Object Name -Descending | Select-Object -First 1
   if ($last) { 'BACKUP OK: {0} ({1:N0} MB)' -f $last.Name, ($last.Length/1MB) } else { 'no dump yet - check: Get-ScheduledTaskInfo "' + $task + '"' }
+}
+
+# ---------------- off-server copy to \\192.168.0.220\CRM-Backup$ (server 220 = SAP) ----------------
+$OffHost  = '192.168.0.220'
+$OffShare = "\\$OffHost\CRM-Backup`$"
+$OffUser  = 'SAP\crmbackup'
+$OffTmp   = "\\$OffHost\OIG-Deploy\crmbackup.pw.tmp"
+
+if ($Step -eq 'offsite-prep') {
+  # Password for the backup user on server 220: generated here, handed over through a temp file the 220 script deletes.
+  "will: create $Sec\crmbackup.pw (if missing) and copy it to $OffTmp for the one-time setup on server 220"
+  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
+  if (-not (Test-Path "$Sec\crmbackup.pw")) { [IO.File]::WriteAllText("$Sec\crmbackup.pw", 'Ob7!' + (New-Secret)) }
+  if (-not (Test-Path "\\$OffHost\OIG-Deploy")) { throw "\\$OffHost\OIG-Deploy not reachable from this session" }
+  Copy-Item "$Sec\crmbackup.pw" $OffTmp -Force
+  'PREP OK. Now run the server-220 script there (it reads and deletes the temp file).'
+  return
+}
+
+if ($Step -eq 'offsite') {
+  $dir = 'C:\apps\backups\crm-db'
+  $task = 'OIG CRM DB backup'
+  if (-not (Test-Path "$Sec\crmbackup.pw")) { throw 'run -Step offsite-prep first' }
+  $cmd = @"
+`$ErrorActionPreference='Stop'; `$log='$dir\backup.log'
+function Log(`$m) { Add-Content `$log ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + `$m) }
+try {
+  `$env:PGPASSWORD=(Get-Content '$Sec\crm_app.pw' -Raw).Trim()
+  `$f='$dir\crm-'+(Get-Date -Format yyyyMMdd-HHmm)+'.dump'
+  & '$Bin\pg_dump.exe' -Fc --no-owner --no-acl -h 127.0.0.1 -p $Port -U crm_app -d crm -f `$f
+  if (`$LASTEXITCODE) { throw 'pg_dump failed' }
+  Remove-Item Env:PGPASSWORD
+  Get-ChildItem '$dir' -Filter 'crm-*.dump' | Sort-Object Name -Descending | Select-Object -Skip 14 | Remove-Item
+  Log ('local OK ' + (Split-Path `$f -Leaf) + ' ' + [math]::Round((Get-Item `$f).Length/1MB) + ' MB')
+} catch { Log ('LOCAL FAILED: ' + `$_.Exception.Message); exit 1 }
+try {
+  `$pw = ConvertTo-SecureString (Get-Content '$Sec\crmbackup.pw' -Raw).Trim() -AsPlainText -Force
+  `$cred = New-Object System.Management.Automation.PSCredential('$OffUser', `$pw)
+  New-PSDrive -Name CRMOFF -PSProvider FileSystem -Root '$OffShare' -Credential `$cred | Out-Null
+  Copy-Item `$f 'CRMOFF:\' -Force
+  if ((Get-Item ('CRMOFF:\' + (Split-Path `$f -Leaf))).Length -ne (Get-Item `$f).Length) { throw 'size mismatch after copy' }
+  Get-ChildItem 'CRMOFF:\' -Filter 'crm-*.dump' | Sort-Object Name -Descending | Select-Object -Skip 30 | Remove-Item
+  Log ('offsite OK ' + (Split-Path `$f -Leaf) + ' -> $OffShare')
+} catch { Log ('OFFSITE FAILED: ' + `$_.Exception.Message); exit 2 }
+finally { Remove-PSDrive CRMOFF -ErrorAction SilentlyContinue }
+"@
+  "will: rewrite $dir\backup.ps1 to also copy each dump to $OffShare (keep 30 there), log to $dir\backup.log, then run the task once as a test"
+  if (-not $Apply) { 'DRY-RUN: nothing changed. Re-run with -Apply'; return }
+  if (Test-Path "$dir\backup.ps1") { Copy-Item "$dir\backup.ps1" "$dir\backup.ps1.bak-$(Get-Date -Format yyyyMMddHHmmss)" }
+  [IO.File]::WriteAllText("$dir\backup.ps1", $cmd)
+  Start-ScheduledTask $task
+  foreach ($i in 1..12) { Start-Sleep 5; if ((Get-ScheduledTask $task).State -ne 'Running') { break } }
+  'last log lines:'; Get-Content "$dir\backup.log" -Tail 3 | ForEach-Object { "  $_" }
+  if ((Get-Content "$dir\backup.log" -Tail 1) -match 'offsite OK') { 'OFFSITE OK' } else { 'OFFSITE NOT OK - see log lines above' }
 }
