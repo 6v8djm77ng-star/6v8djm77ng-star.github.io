@@ -308,16 +308,27 @@ async function stageCount() {
         .input('w', sql.NVarChar, warehouse)
         .query(`SELECT I.ItemCode, I.ManSerNum, I.ManBtchNum, I.frozenFor, I.validFor,
                        CASE WHEN EXISTS (SELECT 1 FROM INC1 L WITH (NOLOCK) JOIN OINC H WITH (NOLOCK) ON H.DocEntry=L.DocEntry
-                                         WHERE H.Status='O' AND L.ItemCode=I.ItemCode AND L.WhsCode=@w) THEN 1 ELSE 0 END AS InOpenCount
+                                         WHERE H.Status='O' AND L.ItemCode=I.ItemCode AND L.WhsCode=@w) THEN 1 ELSE 0 END AS InOpenCount,
+                       CASE WHEN ISNULL(I.CodeBars,'') <> '' AND NOT EXISTS (SELECT 1 FROM OBCD B WITH (NOLOCK)
+                                  WHERE B.ItemCode=I.ItemCode AND B.BcdCode=I.CodeBars AND B.UomEntry=I.IUoMEntry) THEN 1 ELSE 0 END AS BadBarcode
                 FROM OITW W WITH (NOLOCK) JOIN OITM I WITH (NOLOCK) ON I.ItemCode=W.ItemCode
                 WHERE W.WhsCode=@w AND W.OnHand > 0`);
       const okSet = new Set<string>();
       const serialCodes: string[] = [];
+      // 19.12 on TEST_OIG: 309 items carry a default barcode with no barcode record for their stock unit (SAP_OIG has
+      // none). SAP fills that barcode into a counting line by itself and then rejects the whole document - so the
+      // trial leaves them out. The real company was checked read-only: 0 such items.
+      let badBarcode = 0;
       for (const x of r.recordset) {
+        if (x.BadBarcode === 1) {
+          badBarcode++;
+          continue;
+        }
         if (x.ManSerNum === 'Y') serialCodes.push(String(x.ItemCode));
         if (x.ManSerNum === 'N' && x.ManBtchNum === 'N' && x.frozenFor !== 'Y' && x.validFor !== 'N' && x.InOpenCount === 0) okSet.add(x.ItemCode);
       }
       candidates = candidates.filter((i) => okSet.has(i.itemCode));
+      console.log(`INFO  ${badBarcode} stocked items in ${warehouse} left out: their default barcode is not valid in SAP (SAP would reject the document)`);
       // 19.12 on TEST_OIG: an item can be serial-managed in SAP with NO serial in stock in this warehouse (e.g. serial
       // "on release only"). The app then counts it by quantity and leaves its posting to Maly (manual line) - so the
       // "no serial refused" test needs an item whose serials the app actually holds.
