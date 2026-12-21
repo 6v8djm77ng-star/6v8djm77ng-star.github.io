@@ -58,6 +58,7 @@ const app = await buildApp({
   companies: parseCompanyLinks(cfg.COMPANY_LINKS),
   cookieSecure: cfg.COOKIE_SECURE,
   cookieName: cfg.SESSION_COOKIE || undefined,
+  ssoSecret: cfg.SSO_SECRET || undefined,
   webDist: resolve(here, '../../web/dist'),
   logger: true,
 });

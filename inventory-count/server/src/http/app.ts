@@ -1,3 +1,4 @@
+import { SsoVerifier, signPass } from '../auth/sso.js';
 import type { Notifier } from '../notify/mailer.js';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -60,11 +61,14 @@ export async function buildApp(opts: {
   cookieSecure: boolean;
   /** Session cookie name. Instances on the same host need different names: browsers share cookies across ports. */
   cookieName?: string;
+  /** One login for every company (Izik 21/12): the same secret on every company's server. Empty = switching asks to log in. */
+  ssoSecret?: string;
   webDist?: string;
   logger?: boolean;
 }): Promise<FastifyInstance> {
   const { services: s } = opts;
   const COOKIE = opts.cookieName || DEFAULT_COOKIE;
+  const sso = opts.ssoSecret && opts.companyKey ? new SsoVerifier(opts.ssoSecret, opts.companyKey) : null;
   const app = Fastify({
     logger: opts.logger ? { level: 'info', redact: ['req.headers.cookie', 'req.body.pin'] } : false,
     bodyLimit: 1024 * 1024,
@@ -148,6 +152,22 @@ export async function buildApp(opts: {
       secure: opts.cookieSecure,
       expires: new Date(expires),
     });
+    return { user };
+  });
+  // One login (Izik 21/12): the server the user is on signs a one-minute pass for the company he switches to.
+  app.post('/api/auth/handoff', anyUser, async (req) => {
+    const body = z.object({ to: z.string().min(1).max(20) }).parse(req.body);
+    const target = (opts.companies ?? []).find((c) => c.key === body.to.toLowerCase());
+    if (!sso || !target || target.key === opts.companyKey) return { token: null };
+    const me = u(req);
+    return { token: signPass(opts.ssoSecret!, { u: me.username, d: me.displayName, r: me.role, f: opts.companyKey!, t: target.key }) };
+  });
+  app.post('/api/auth/sso', async (req, reply) => {
+    const body = z.object({ token: z.string().min(10).max(2000) }).parse(req.body);
+    const p = sso?.verify(body.token);
+    if (!p) throw new AppError('UNAUTHORIZED', 'המעבר בין החברות פג או לא תקין. יש להתחבר עם שם משתמש וקוד.');
+    const { token, user, expires } = s.users.ssoLogin({ username: p.u, displayName: p.d, role: p.r, from: p.f });
+    reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', secure: opts.cookieSecure, expires: new Date(expires) });
     return { user };
   });
   app.post('/api/auth/logout', async (req, reply) => {

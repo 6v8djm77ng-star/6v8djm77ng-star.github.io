@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import CheckRounded from '@mui/icons-material/CheckRounded';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
-import type { CompanyLink } from '../api/client';
+import { api, type CompanyLink } from '../api/client';
 import { useHealth } from '../hooks';
 import { tokens } from '../theme/theme';
 
@@ -26,7 +26,23 @@ function useCompanies() {
   return { name: h?.companyName ?? null, companies, current, canSwitch: companies.length > 1 && current >= 0 };
 }
 
-const go = (c: CompanyLink) => window.location.assign(pickUrl(c.urls) + '/');
+/**
+ * Logged in: ask this server for a one-minute pass to the other company, so the user is not asked to log in again
+ * (Izik 21/12). The pass travels after '#', which the browser never sends to a server or a proxy log.
+ * Not logged in, or the pass is refused: just open the other company's login screen.
+ */
+async function go(c: CompanyLink, loggedIn: boolean) {
+  const url = pickUrl(c.urls) + '/';
+  let token: string | null = null;
+  if (loggedIn) {
+    try {
+      token = (await api.post<{ token: string | null }>('/api/auth/handoff', { to: c.key })).token;
+    } catch {
+      token = null;
+    }
+  }
+  window.location.assign(token ? `${url}#sso=${token}` : url);
+}
 
 /** Header: the company chip; with more than one company it opens a menu to switch. */
 export function CompanySwitcher() {
@@ -48,11 +64,8 @@ export function CompanySwitcher() {
         {name}
       </Button>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        <Typography variant="body2" sx={{ px: 2, pt: 0.5, pb: 1, fontSize: '0.8rem' }}>
-          כל חברה היא מערכת נפרדת. בפעם הראשונה צריך להתחבר גם אליה.
-        </Typography>
         {companies.map((c, i) => (
-          <MenuItem key={c.key} selected={i === current} onClick={() => (i === current ? setAnchor(null) : go(c))}>
+          <MenuItem key={c.key} selected={i === current} onClick={() => (i === current ? setAnchor(null) : void go(c, true))}>
             <ListItemIcon>{i === current ? <CheckRounded fontSize="small" /> : <Box sx={{ width: 20 }} />}</ListItemIcon>
             <ListItemText primary={c.label} primaryTypographyProps={{ fontWeight: 600, color: companyColors(i).fg }} />
           </MenuItem>
@@ -74,7 +87,7 @@ export function CompanyPicker() {
       value={companies[current].key}
       onChange={(_e, key: string | null) => {
         const c = companies.find((x) => x.key === key);
-        if (c && key !== companies[current].key) go(c);
+        if (c && key !== companies[current].key) void go(c, false);
       }}
       aria-label="חברה"
       size="small"

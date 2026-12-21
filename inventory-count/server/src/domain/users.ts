@@ -241,6 +241,32 @@ export class UserService {
     return { token, user: this.toUser(r), expires };
   }
 
+  /**
+   * Login with a pass signed by another company's server (one login, Izik 21/12). The user keeps his own account here:
+   * an existing user logs in as he is (his role here counts, not the one there); a user who has no account here gets
+   * one with the same name and role, and no PIN, so he enters only through the switch until a user admin sets one.
+   * An inactive user here is refused, and the SAP poster is never created this way (opened on the server only).
+   */
+  ssoLogin(p: { username: string; displayName: string; role: Role; from: string }) {
+    let r = this.db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE').get(p.username) as Row | undefined;
+    if (r && !r.active) throw new AppError('FORBIDDEN', 'המשתמש שלך בחברה הזו מושבת. פנו למנהל המשתמשים.');
+    if (!r) {
+      if (this.posters.has(p.username.toLowerCase())) {
+        throw new AppError('FORBIDDEN', 'למשתמש הזה אין חשבון בחברה הזו. יש להתחבר עם שם משתמש וקוד.');
+      }
+      const info = this.db
+        .prepare('INSERT INTO users (username, display_name, role, pin_hash) VALUES (?,?,?,?)')
+        .run(p.username, p.displayName.trim().slice(0, 60) || p.username, p.role, 'sso-only');
+      r = this.db.prepare('SELECT * FROM users WHERE id=?').get(Number(info.lastInsertRowid)) as Row;
+      audit(this.db, r.id, 'user.created_by_sso', 'user', r.id, { from: p.from, role: p.role });
+    }
+    const { token, hash } = newToken();
+    const expires = new Date(Date.now() + SESSION_HOURS * 3600 * 1000).toISOString();
+    this.db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?,?,?)').run(hash, r.id, expires);
+    audit(this.db, r.id, 'auth.sso_login', 'user', r.id, { from: p.from });
+    return { token, user: this.toUser(r), expires };
+  }
+
   /** drops expired entries only (a full clear() let anyone reset every lock by filling the map) */
   private prune(now: number) {
     if (this.fails.size > 5_000) for (const [k, v] of this.fails) if (now >= v.until) this.fails.delete(k);

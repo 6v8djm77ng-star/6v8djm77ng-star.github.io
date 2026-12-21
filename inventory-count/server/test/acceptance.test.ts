@@ -155,7 +155,8 @@ describe('spec §17 acceptance scenarios', () => {
     }
     const r = (await count(alice, '1111', 30)).body.result;
     expect(r).toMatchObject({ sapQty: null, totalCounted: 30, comparison: null });
-    expect(JSON.stringify(r)).not.toMatch(/35|lower|higher|match/);
+    // the random action id may contain "35": check the reply without it (flaky before 21/12)
+    expect(JSON.stringify({ ...r, actionId: undefined, createdAt: undefined })).not.toMatch(/35|lower|higher|match/);
     // counters cannot reach manager endpoints that expose quantities
     expect((await alice('GET', `/api/rounds/${roundId}/items`)).status).toBe(403);
     expect((await alice('GET', `/api/rounds/${roundId}/dashboard`)).status).toBe(403);

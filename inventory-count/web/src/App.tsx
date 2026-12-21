@@ -18,7 +18,20 @@ export function App() {
   const location = useLocation();
   const me = useQuery({
     queryKey: ['me'],
-    queryFn: () => api.get<{ user: User }>('/api/auth/me').then((r) => r.user),
+    queryFn: async () => {
+      // One login (Izik 21/12): arriving from the other company with a pass in the address (#sso=...) logs in here
+      // without a PIN. The pass is removed from the address first, so it is never bookmarked or sent back.
+      const m = /^#sso=([A-Za-z0-9_.-]+)$/.exec(window.location.hash);
+      if (m) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        try {
+          return (await api.post<{ user: User }>('/api/auth/sso', { token: m[1] })).user;
+        } catch {
+          /* expired or refused: fall back to the normal login screen */
+        }
+      }
+      return api.get<{ user: User }>('/api/auth/me').then((r) => r.user);
+    },
     retry: false,
     staleTime: 60_000,
   });

@@ -26,6 +26,8 @@ const schema = z.object({
   // Company switcher: this instance's key and every company's links (see companies.ts). Empty = no switcher.
   COMPANY_KEY: z.string().trim().toLowerCase().optional(),
   COMPANY_LINKS: z.string().optional(),
+  // One login for every company (Izik 21/12): the same random secret (32+ chars) in each company's .env. Empty = off.
+  SSO_SECRET: z.string().trim().optional().refine((v) => !v || v.length >= 32, 'SSO_SECRET must be at least 32 characters'),
   BOOTSTRAP_ADMIN_USERNAME: z.string().default('admin'),
   BOOTSTRAP_ADMIN_PIN: z.string().optional(),
   WAREHOUSES: z.string().default('15:מחסן מעבדה,151:מחסן צבר'),
