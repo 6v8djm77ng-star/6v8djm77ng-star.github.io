@@ -298,6 +298,7 @@ function CountWorkspace({
 
   const onCameraCode = (code: string) => {
     setScannerOpen(false);
+    setLast(null);
     setQuery(code);
     void lookupCode(code);
   };
@@ -394,6 +395,8 @@ function CountWorkspace({
             onChange={(e) => {
               setQuery(e.target.value);
               setNotFound(null);
+              // A new search starts: the "last saved" card makes way for the results (Izik 21/12).
+              if (e.target.value) setLast(null);
               if (e.target.value && panel.kind !== 'item') setPanel({ kind: 'idle' });
             }}
             placeholder="ברקוד, מק״ט, מס״ד או תיאור"
@@ -432,7 +435,7 @@ function CountWorkspace({
         <LiveScanner open={scannerOpen} onClose={() => (setScannerOpen(false), focusScan())} onResult={onCameraCode} />
 
         {scanError && <Alert severity="error">{scanError}</Alert>}
-        {last && panel.kind !== 'item' && (
+        {last && panel.kind !== 'item' && !query && (
           <LastSaved
             result={last}
             canCancel={ctx.status === 'open' || user.role === 'manager'}
