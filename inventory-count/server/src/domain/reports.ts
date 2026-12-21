@@ -66,6 +66,9 @@ const itemCols: ReportColumn[] = [
   t('סטטוס', 'stateHe', 18),
   t('אזורים', 'zoneNames', 22),
   n('פעולות', 'actions', 8),
+  // Serial items: which units SAP holds that were not found in the count (Moti 21/12). Units found but not in SAP are
+  // exception items without a reliable item code: they are on the serials report, sheet "עודפים".
+  t('מס"דים חסרים', 'missingSerials', 30),
 ];
 
 export class ReportService {
@@ -78,6 +81,7 @@ export class ReportService {
   table(roundId: number, type: ReportType): ReportTable {
     if (!Object.prototype.hasOwnProperty.call(REPORTS, type)) throw new AppError('NOT_FOUND', 'סוג דוח לא מוכר');
     const round = this.rounds.get(roundId);
+    const missingSn = this.missingSerials(roundId);
     const items = (filter: ItemFilter) =>
       this.review.items(roundId, { filter }).map((i) => ({
         warehouse: i.warehouse,
@@ -93,6 +97,7 @@ export class ReportService {
         stateHe: STATE_HE[i.state],
         zoneNames: i.zoneNames,
         actions: i.actions,
+        missingSerials: missingSn.get(`${i.warehouse}|${i.itemCode}`)?.join(', ') ?? '',
       }));
 
     let sections: ReportSection[];
@@ -106,7 +111,7 @@ export class ReportService {
         sections = [{ name: REPORTS[type], columns: itemCols, rows: items('diff') }];
         break;
       case 'not_counted':
-        sections = [{ name: REPORTS[type], columns: itemCols.slice(0, 4), rows: items('not_counted') }];
+        sections = [{ name: REPORTS[type], columns: [...itemCols.slice(0, 4), t('מס"דים חסרים', 'missingSerials', 30)], rows: items('not_counted') }];
         break;
       case 'zero_found':
         sections = [{ name: REPORTS[type], columns: itemCols, rows: items('zero_found') }];
@@ -287,6 +292,27 @@ export class ReportService {
       generatedAt: new Date().toISOString(),
       sections,
     };
+  }
+
+  /** Per warehouse|item: serials (manufacturer serial when known) in SAP at the snapshot that no saved count found. */
+  private missingSerials(roundId: number): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    const rows = this.db
+      .prepare(
+        `SELECT x.warehouse, x.item_code, COALESCE(NULLIF(x.mnf_serial,''), x.serial) AS sn
+         FROM snapshot_serials x
+         WHERE x.round_id=? AND NOT EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse
+               AND c.item_code=x.item_code AND c.serial=x.serial AND c.status='saved' AND c.type IN ('count','recount'))
+         ORDER BY x.warehouse, x.item_code, sn`,
+      )
+      .all(roundId) as { warehouse: string; item_code: string; sn: string }[];
+    for (const r of rows) {
+      const k = `${r.warehouse}|${r.item_code}`;
+      const list = out.get(k);
+      if (list) list.push(r.sn);
+      else out.set(k, [r.sn]);
+    }
+    return out;
   }
 
   async build(roundId: number, type: ReportType): Promise<{ buffer: Buffer; filename: string }> {

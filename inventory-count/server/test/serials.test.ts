@@ -128,6 +128,11 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(missing.rows.some((r: { mnf: string }) => r.mnf === 'M1190')).toBe(false);
     expect(extra.rows.map((r: { code: string }) => r.code)).toEqual(['T9999']);
     expect(found.rows.map((r: { mnf: string }) => r.mnf)).toEqual(['M1190']);
+    // the item reports name the missing units of a serial item, not only the quantity (Moti 21/12)
+    const gen = (await call('GET', `/api/rounds/${roundId}/report-data/general`)).body;
+    const row = gen.sections.flatMap((s: { rows: unknown[] }) => s.rows).find((r: { itemCode: string }) => r.itemCode === '20216');
+    expect(row.missingSerials).toContain('M1193');
+    expect(row.missingSerials).not.toContain('M1190');
     const xlsx = await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/reports/serials`, headers: { cookie } });
     expect(xlsx.statusCode).toBe(200);
   });
