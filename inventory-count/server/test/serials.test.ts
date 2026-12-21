@@ -123,16 +123,18 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(h.serials.filter((x: { found: boolean }) => x.found).map((x: { mnfSerial: string }) => x.mnfSerial)).toEqual(['M1190']);
     expect(h.actions[0].serial).toBe('M1190');
     const rep = (await call('GET', `/api/rounds/${roundId}/report-data/serials`)).body;
-    const [missing, extra, found] = rep.sections;
+    const [, missing, extra, found] = rep.sections;
     expect(missing.rows.some((r: { mnf: string }) => r.mnf === 'M1193')).toBe(true);
     expect(missing.rows.some((r: { mnf: string }) => r.mnf === 'M1190')).toBe(false);
     expect(extra.rows.map((r: { code: string }) => r.code)).toEqual(['T9999']);
     expect(found.rows.map((r: { mnf: string }) => r.mnf)).toEqual(['M1190']);
-    // the item reports name the missing units of a serial item, not only the quantity (Moti 21/12)
-    const gen = (await call('GET', `/api/rounds/${roundId}/report-data/general`)).body;
-    const row = gen.sections.flatMap((s: { rows: unknown[] }) => s.rows).find((r: { itemCode: string }) => r.itemCode === '20216');
-    expect(row.missingSerials).toContain('M1193');
-    expect(row.missingSerials).not.toContain('M1190');
+    // one row per serial, counted or not (Moti + Maly 21/12)
+    const per = (await call('GET', `/api/rounds/${roundId}/report-data/serials`)).body.sections[0];
+    const mine = per.rows.filter((r: { itemCode: string }) => r.itemCode === '20216');
+    expect(mine).toHaveLength(6);
+    expect(mine.filter((r: { statusHe: string }) => r.statusHe === 'נספר').map((r: { mnf: string; serial: string }) => r.mnf || r.serial)).toEqual(['M1190']);
+    const dif = (await call('GET', `/api/rounds/${roundId}/report-data/differences`)).body.sections[1];
+    expect(dif.rows.filter((r: { itemCode: string }) => r.itemCode === '20216')).toHaveLength(6);
     const xlsx = await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/reports/serials`, headers: { cookie } });
     expect(xlsx.statusCode).toBe(200);
   });

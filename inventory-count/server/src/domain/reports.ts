@@ -66,9 +66,6 @@ const itemCols: ReportColumn[] = [
   t('סטטוס', 'stateHe', 18),
   t('אזורים', 'zoneNames', 22),
   n('פעולות', 'actions', 8),
-  // Serial items: which units SAP holds that were not found in the count (Moti 21/12). Units found but not in SAP are
-  // exception items without a reliable item code: they are on the serials report, sheet "עודפים".
-  t('מס"דים חסרים', 'missingSerials', 30),
 ];
 
 export class ReportService {
@@ -81,7 +78,6 @@ export class ReportService {
   table(roundId: number, type: ReportType): ReportTable {
     if (!Object.prototype.hasOwnProperty.call(REPORTS, type)) throw new AppError('NOT_FOUND', 'סוג דוח לא מוכר');
     const round = this.rounds.get(roundId);
-    const missingSn = this.missingSerials(roundId);
     const items = (filter: ItemFilter) =>
       this.review.items(roundId, { filter }).map((i) => ({
         warehouse: i.warehouse,
@@ -97,7 +93,6 @@ export class ReportService {
         stateHe: STATE_HE[i.state],
         zoneNames: i.zoneNames,
         actions: i.actions,
-        missingSerials: missingSn.get(`${i.warehouse}|${i.itemCode}`)?.join(', ') ?? '',
       }));
 
     let sections: ReportSection[];
@@ -107,11 +102,16 @@ export class ReportService {
         sections = round.warehouses.map((wh) => ({ name: `מחסן ${wh}`, columns: itemCols, rows: all.filter((r) => r.warehouse === wh) }));
         break;
       }
-      case 'differences':
-        sections = [{ name: REPORTS[type], columns: itemCols, rows: items('diff') }];
+      case 'differences': {
+        const diff = items('diff');
+        sections = [
+          { name: REPORTS[type], columns: itemCols, rows: diff },
+          { ...this.serialRows(roundId, new Set(diff.map((r) => `${r.warehouse}|${r.itemCode}`))), name: 'הפרשים – מס"דים' },
+        ];
         break;
+      }
       case 'not_counted':
-        sections = [{ name: REPORTS[type], columns: [...itemCols.slice(0, 4), t('מס"דים חסרים', 'missingSerials', 30)], rows: items('not_counted') }];
+        sections = [{ name: REPORTS[type], columns: itemCols.slice(0, 4), rows: items('not_counted') }];
         break;
       case 'zero_found':
         sections = [{ name: REPORTS[type], columns: itemCols, rows: items('zero_found') }];
@@ -228,6 +228,7 @@ export class ReportService {
           return code && !this.db.prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND item_code=? LIMIT 1').get(roundId, code);
         });
         sections = [
+          this.serialRows(roundId),
           { name: 'חסרים (ב-SAP ולא נמצאו)', columns: cols, rows: expected.filter((r) => !r.found).map(toRow) },
           {
             name: 'עודפים (נמצאו ולא קיימים ב-SAP)',
@@ -294,25 +295,66 @@ export class ReportService {
     };
   }
 
-  /** Per warehouse|item: serials (manufacturer serial when known) in SAP at the snapshot that no saved count found. */
-  private missingSerials(roundId: number): Map<string, string[]> {
-    const out = new Map<string, string[]>();
+  /**
+   * One row per serial (Moti + Maly 21/12): every unit SAP held at the snapshot, counted or not, plus units found
+   * that SAP does not hold. Optional filter: only these warehouse|item keys.
+   */
+  private serialRows(roundId: number, only?: Set<string>): ReportSection {
     const rows = this.db
       .prepare(
-        `SELECT x.warehouse, x.item_code, COALESCE(NULLIF(x.mnf_serial,''), x.serial) AS sn
+        `SELECT x.warehouse, x.item_code, s.item_name, NULLIF(x.mnf_serial,'') AS mnf, x.serial,
+                (SELECT u.display_name FROM count_actions c JOIN users u ON u.id=c.user_id
+                 WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse AND c.item_code=x.item_code AND c.serial=x.serial
+                   AND c.status='saved' AND c.type IN ('count','recount') ORDER BY c.created_at LIMIT 1) AS by_user,
+                (SELECT c.created_at FROM count_actions c
+                 WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse AND c.item_code=x.item_code AND c.serial=x.serial
+                   AND c.status='saved' AND c.type IN ('count','recount') ORDER BY c.created_at LIMIT 1) AS at
          FROM snapshot_serials x
-         WHERE x.round_id=? AND NOT EXISTS (SELECT 1 FROM count_actions c WHERE c.round_id=x.round_id AND c.warehouse=x.warehouse
-               AND c.item_code=x.item_code AND c.serial=x.serial AND c.status='saved' AND c.type IN ('count','recount'))
-         ORDER BY x.warehouse, x.item_code, sn`,
+         JOIN snapshot_items s ON s.round_id=x.round_id AND s.warehouse=x.warehouse AND s.item_code=x.item_code
+         WHERE x.round_id=? ORDER BY x.warehouse, x.item_code, (at IS NULL), COALESCE(NULLIF(x.mnf_serial,''), x.serial)`,
       )
-      .all(roundId) as { warehouse: string; item_code: string; sn: string }[];
-    for (const r of rows) {
-      const k = `${r.warehouse}|${r.item_code}`;
-      const list = out.get(k);
-      if (list) list.push(r.sn);
-      else out.set(k, [r.sn]);
+      .all(roundId) as { warehouse: string; item_code: string; item_name: string; mnf: string | null; serial: string; by_user: string | null; at: string | null }[];
+    const out: ReportSection['rows'] = rows
+      .filter((r) => !only || only.has(`${r.warehouse}|${r.item_code}`))
+      .map((r) => ({
+        warehouse: r.warehouse,
+        itemCode: r.item_code,
+        itemName: r.item_name,
+        mnf: r.mnf ?? '',
+        serial: r.serial,
+        statusHe: r.at ? 'נספר' : 'לא נספר',
+        byUser: r.by_user ?? '',
+        at: fmtDate(r.at),
+      }));
+    if (!only) {
+      for (const e of this.review.exceptions(roundId) as Record<string, unknown>[]) {
+        if (!e.serial) continue;
+        out.push({
+          warehouse: e.warehouse as string,
+          itemCode: (e.sapItemCode as string) || '',
+          itemName: e.description as string,
+          mnf: e.serial as string,
+          serial: '',
+          statusHe: 'עודף – לא ב-SAP',
+          byUser: e.userName as string,
+          at: fmtDate(e.createdAt as string),
+        });
+      }
     }
-    return out;
+    return {
+      name: 'מס"דים – שורה לכל מס"ד',
+      columns: [
+        t('מחסן', 'warehouse', 8),
+        t('מק"ט', 'itemCode', 14),
+        t('תיאור', 'itemName', 36),
+        t('מס"ד יצרן', 'mnf', 18),
+        t('מס"ד מערכת', 'serial', 18),
+        t('סטטוס', 'statusHe', 16),
+        t('נספר ע"י', 'byUser', 16),
+        t('מתי', 'at', 18),
+      ],
+      rows: out,
+    };
   }
 
   async build(roundId: number, type: ReportType): Promise<{ buffer: Buffer; filename: string }> {
