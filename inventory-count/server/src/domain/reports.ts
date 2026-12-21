@@ -323,12 +323,16 @@ export class ReportService {
         mnf: r.mnf ?? '',
         serial: r.serial,
         statusHe: r.at ? 'נספר' : 'לא נספר',
+        // What Maly does in SAP (item + qty, then Ctrl+Tab to pick the serials): a unit not found leaves the stock.
+        sapAction: r.at ? '' : 'להוציא',
         byUser: r.by_user ?? '',
         at: fmtDate(r.at),
       }));
-    if (!only) {
+    {
       for (const e of this.review.exceptions(roundId) as Record<string, unknown>[]) {
         if (!e.serial) continue;
+        // in the differences sheet: only units Maly already tied to an item of that list
+        if (only && !only.has(`${e.warehouse as string}|${(e.sapItemCode as string) || ''}`)) continue;
         out.push({
           warehouse: e.warehouse as string,
           itemCode: (e.sapItemCode as string) || '',
@@ -336,6 +340,7 @@ export class ReportService {
           mnf: e.serial as string,
           serial: '',
           statusHe: 'עודף – לא ב-SAP',
+          sapAction: 'להוסיף',
           byUser: e.userName as string,
           at: fmtDate(e.createdAt as string),
         });
@@ -350,6 +355,7 @@ export class ReportService {
         t('מס"ד יצרן', 'mnf', 18),
         t('מס"ד מערכת', 'serial', 18),
         t('סטטוס', 'statusHe', 16),
+        t('פעולה ב-SAP', 'sapAction', 12),
         t('נספר ע"י', 'byUser', 16),
         t('מתי', 'at', 18),
       ],

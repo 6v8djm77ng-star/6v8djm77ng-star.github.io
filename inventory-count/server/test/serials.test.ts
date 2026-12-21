@@ -133,6 +133,8 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     const mine = per.rows.filter((r: { itemCode: string }) => r.itemCode === '20216');
     expect(mine).toHaveLength(6);
     expect(mine.filter((r: { statusHe: string }) => r.statusHe === 'נספר').map((r: { mnf: string; serial: string }) => r.mnf || r.serial)).toEqual(['M1190']);
+    expect(mine.filter((r: { sapAction: string }) => r.sapAction === 'להוציא')).toHaveLength(5);
+    expect(per.rows.find((r: { mnf: string }) => r.mnf === 'M1190').sapAction).toBe('');
     const dif = (await call('GET', `/api/rounds/${roundId}/report-data/differences`)).body.sections[1];
     expect(dif.rows.filter((r: { itemCode: string }) => r.itemCode === '20216')).toHaveLength(6);
     const xlsx = await app.inject({ method: 'GET', url: `/api/rounds/${roundId}/reports/serials`, headers: { cookie } });
