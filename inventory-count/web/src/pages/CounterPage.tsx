@@ -525,7 +525,6 @@ function CountWorkspace({
             canFound={(i) => online && !blocked && (ctx.status !== 'review' || i.recountRequested)}
             pendingSerial={quickFound.isPending ? quickFound.variables?.serial : undefined}
             onFound={(i, serial) => quickFound.mutate({ itemCode: i.itemCode, serial, id: uuid() })}
-            isManager={user.role === 'manager'}
           />
         )}
       </Stack>
@@ -1007,7 +1006,6 @@ function ItemList({
   canFound,
   pendingSerial,
   onFound,
-  isManager,
   emptyTitle,
 }: {
   title: string;
@@ -1020,10 +1018,9 @@ function ItemList({
   canFound: (i: BlindItem) => boolean;
   pendingSerial?: string;
   onFound: (i: BlindItem, serial: string) => void;
-  isManager: boolean;
   emptyTitle?: string;
 }) {
-  const label = useLabelPrint(isManager);
+  const label = useLabelPrint(true); // counters print too (22.12); the server checks the assignment
   return (
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
       <Box sx={{ px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}`, bgcolor: tokens.panel }}>

@@ -97,6 +97,37 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     expect(eng.seen).toHaveLength(0);
   });
 
+  it('a counter assigned to an active round prints, always to the default printer (Izik 22.12: Yakir, Lorenzo)', async () => {
+    const eng = fakeEngine((_q, s) => {
+      s.setHeader('content-type', 'application/json');
+      s.end(JSON.stringify({ printed: true }));
+    });
+    const { app, call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
+    const uid = (await call('POST', '/api/users', { username: 'c2', displayName: 'יקיר', role: 'counter', pin: '2468' })).body.user.id as number;
+    const lc = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'c2', pin: '2468' } });
+    const cc = `ic_session=${lc.cookies.find((c) => c.name === 'ic_session')!.value}`;
+    const asCounter = (url: string, payload?: object) => app.inject({ method: 'POST', url, payload, headers: { cookie: cc } });
+    // not assigned: refused, the engine never called
+    expect((await asCounter('/api/labels/T4489/print-async')).statusCode).toBe(403);
+    expect(eng.seen).toHaveLength(0);
+    const round = (await call('POST', '/api/rounds', { name: 'ספירה', warehouses: ['151'], zones: [{ warehouse: '151', name: 'A' }] })).body;
+    const zoneId = round.zones?.[0]?.id ?? (await call('GET', `/api/rounds/${round.round.id}`)).body.zones[0].id;
+    expect((await call('POST', `/api/rounds/${round.round.id}/assignments`, { userId: uid, zoneId })).status).toBe(200);
+    // assigned: prints; a printer the counter names is ignored, the default is used
+    const r = await asCounter('/api/labels/T4489/print-async', { printer: 'lab' });
+    expect(r.statusCode).toBe(202);
+    const id = r.json().jobId as string;
+    let j = { state: 'pending' } as { state: string };
+    for (let i = 0; i < 40 && j.state === 'pending'; i++) {
+      await new Promise((res) => setTimeout(res, 25));
+      j = (await app.inject({ method: 'GET', url: `/api/labels/jobs/${id}`, headers: { cookie: cc } })).json();
+    }
+    eng.close();
+    expect(j.state).toBe('done');
+    expect(eng.seen.some((x) => x.url?.includes('warehouse'))).toBe(true);
+    expect(eng.seen.some((x) => /printer=lab|\/lab\b/.test(x.url ?? ''))).toBe(false);
+  });
+
   describe('choose the printer (Izik 18/12: print in the warehouse)', () => {
     const engine = () =>
       fakeEngine((q, s) => {

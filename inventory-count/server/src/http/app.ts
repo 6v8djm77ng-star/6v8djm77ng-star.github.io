@@ -131,12 +131,18 @@ export async function buildApp(opts: {
     const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
     return s.labels.print(u(req), sn, body.printer);
   });
-  app.post('/api/labels/:sn/print-async', manager, async (req, reply) => {
+  // 22.12 (izik): counters print too (Yakir, Lorenzo), but only while assigned to an active round, and only to the
+  // default printer set on the server: a counter never chooses a printer.
+  app.post('/api/labels/:sn/print-async', anyUser, async (req, reply) => {
     const sn = z.string().min(1).max(20).parse((req.params as { sn: string }).sn);
     const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
-    return reply.status(202).send(await s.labels.start(u(req), sn, body.printer));
+    const me = u(req);
+    if (me.role !== 'manager' && !s.rounds.assignmentFor(me.id)) {
+      throw new AppError('FORBIDDEN', 'הדפסת מדבקה זמינה לסופר רק כשהוא משובץ לסבב פעיל');
+    }
+    return reply.status(202).send(await s.labels.start(me, sn, me.role === 'manager' ? body.printer : undefined));
   });
-  app.get('/api/labels/jobs/:id', manager, async (req) => {
+  app.get('/api/labels/jobs/:id', anyUser, async (req) => {
     const id = z.string().uuid().parse((req.params as { id: string }).id);
     return s.labels.job(u(req), id);
   });
