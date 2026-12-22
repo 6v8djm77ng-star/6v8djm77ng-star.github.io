@@ -52,6 +52,7 @@ import { compressPhoto } from '../photo';
 import { canScanLive, decodeBarcodeFromPhoto, LiveScanner } from '../components/BarcodeScanner';
 import PhotoCameraRounded from '@mui/icons-material/PhotoCameraRounded';
 import { PrintLabelButton, useLabelPrint } from '../components/LabelPrint';
+import PrintRounded from '@mui/icons-material/PrintRounded';
 
 interface Ctx {
   roundId: number;
@@ -612,6 +613,8 @@ function ItemEntry({
   const serialMode = item.serialManaged;
   const [serial, setSerial] = useState(item.matchedSerial ?? '');
   const serialRef = useRef<HTMLInputElement>(null);
+  // 22.12 (Yakir): print the label right from the serial being counted, not only from the search list
+  const labelPrint = useLabelPrint(true);
   const submitRef = useRef<HTMLButtonElement>(null);
   // One id per intended action: retries after a network error reuse it, so the server never double-counts.
   const actionId = useRef(uuid());
@@ -735,6 +738,20 @@ function ItemEntry({
               autoComplete="off"
               inputProps={{ dir: 'ltr', enterKeyHint: 'done', style: { fontSize: '2rem', fontWeight: 700, textAlign: 'center', paddingBlock: 10 } }}
             />
+            {(() => {
+              const sn = labelPrint.printable(serial);
+              return sn ? (
+                <Button
+                  variant="outlined"
+                  startIcon={labelPrint.pendingSn === sn ? <CircularProgress size={18} color="inherit" /> : <PrintRounded />}
+                  onClick={() => labelPrint.print(sn)}
+                  disabled={!!labelPrint.pendingSn || !online}
+                >
+                  הדפסת מדבקה {sn}
+                </Button>
+              ) : null;
+            })()}
+            {labelPrint.message}
             {item.serialCounted && serial === (item.matchedSerial ?? '') && (
               <Alert severity="warning">המס״ד {item.matchedSerial} כבר נספר בסבב הזה.</Alert>
             )}
