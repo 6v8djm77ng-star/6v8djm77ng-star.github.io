@@ -102,7 +102,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
       s.setHeader('content-type', 'application/json');
       s.end(JSON.stringify({ printed: true }));
     });
-    const { app, call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
+    const { db, app, call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
     const uid = (await call('POST', '/api/users', { username: 'c2', displayName: 'יקיר', role: 'counter', pin: '2468' })).body.user.id as number;
     const lc = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'c2', pin: '2468' } });
     const cc = `ic_session=${lc.cookies.find((c) => c.name === 'ic_session')!.value}`;
@@ -113,7 +113,11 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     const round = (await call('POST', '/api/rounds', { name: 'ספירה', warehouses: ['151'], zones: [{ warehouse: '151', name: 'A' }] })).body;
     const zoneId = round.zones?.[0]?.id ?? (await call('GET', `/api/rounds/${round.round.id}`)).body.zones[0].id;
     expect((await call('POST', `/api/rounds/${round.round.id}/assignments`, { userId: uid, zoneId })).status).toBe(200);
-    // assigned: prints; a printer the counter names is ignored, the default is used
+    // assigned, but the unit is not in his warehouse in this round: refused, the engine never called
+    expect((await asCounter('/api/labels/T4489/print-async')).statusCode).toBe(403);
+    expect(eng.seen).toHaveLength(0);
+    db.prepare('INSERT INTO snapshot_serials (round_id, warehouse, item_code, serial, mnf_serial) VALUES (?,?,?,?,?)').run(round.round.id, '151', 'X1', '575001451221', 'T4489');
+    // assigned and the unit is his (matched by the T number): prints; a printer the counter names is ignored, the default is used
     const r = await asCounter('/api/labels/T4489/print-async', { printer: 'lab' });
     expect(r.statusCode).toBe(202);
     const id = r.json().jobId as string;
@@ -126,6 +130,30 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     expect(j.state).toBe('done');
     expect(eng.seen.some((x) => x.url?.includes('warehouse'))).toBe(true);
     expect(eng.seen.some((x) => /printer=lab|\/lab\b/.test(x.url ?? ''))).toBe(false);
+  });
+
+  it('a counter prints at most 20 labels in 10 minutes; a manager is not limited (red team 22.12)', async () => {
+    const eng = fakeEngine((_q, s) => {
+      s.setHeader('content-type', 'application/json');
+      s.end(JSON.stringify({ printed: true }));
+    });
+    const { db, app, call } = await appWith(httpLabelPrinter(eng.url, 'x'), 'warehouse');
+    const uid = (await call('POST', '/api/users', { username: 'c3', displayName: 'לורנזו', role: 'counter', pin: '1357' })).body.user.id as number;
+    const lc = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'c3', pin: '1357' } });
+    const cc = `ic_session=${lc.cookies.find((c) => c.name === 'ic_session')!.value}`;
+    const round = (await call('POST', '/api/rounds', { name: 'ספירה', warehouses: ['151'], zones: [{ warehouse: '151', name: 'A' }] })).body;
+    const zoneId = round.zones?.[0]?.id ?? (await call('GET', `/api/rounds/${round.round.id}`)).body.zones[0].id;
+    await call('POST', `/api/rounds/${round.round.id}/assignments`, { userId: uid, zoneId });
+    const ins = db.prepare('INSERT INTO snapshot_serials (round_id, warehouse, item_code, serial, mnf_serial) VALUES (?,?,?,?,?)');
+    for (let i = 1; i <= 22; i++) ins.run(round.round.id, '151', 'X1', `S${i}`, `T${9000 + i}`);
+    const codes: number[] = [];
+    for (let i = 1; i <= 21; i++) codes.push((await app.inject({ method: 'POST', url: `/api/labels/T${9000 + i}/print-async`, headers: { cookie: cc } })).statusCode);
+    expect(codes.slice(0, 20).every((c) => c === 202)).toBe(true);
+    expect(codes[20]).toBe(429);
+    // the refused one was not held as a "double tap": a manager can print it right away
+    expect((await call('POST', '/api/labels/T9021/print-async')).status).toBe(202);
+    await new Promise((res) => setTimeout(res, 100));
+    eng.close();
   });
 
   describe('choose the printer (Izik 18/12: print in the warehouse)', () => {

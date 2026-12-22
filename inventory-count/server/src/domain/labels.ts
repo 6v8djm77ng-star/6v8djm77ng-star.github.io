@@ -9,6 +9,9 @@ import type { User } from './users.js';
 const SN = /^[TMB]\d{1,9}$/;
 const DEDUPE_MS = 15000;
 const JOB_TTL_MS = 10 * 60 * 1000;
+/** 22.12 red team: a counter can not flood the warehouse printer (managers are not limited). */
+export const COUNTER_PRINT_LIMIT = 20;
+const COUNTER_WINDOW_MS = 10 * 60 * 1000;
 
 export class LabelService {
   private recent = new Map<string, number>();
@@ -82,8 +85,30 @@ export class LabelService {
   // and the screen asks every second or two. Jobs live in memory for 10 minutes; a restart forgets them (the screen then says so).
   private jobs = new Map<string, { userId: number; sn: string; at: number; state: 'pending' | 'done' | 'failed'; printed?: boolean; printer?: string; message?: string }>();
 
-  async start(actor: User, rawSn: string, printerKey?: string) {
+  private counterPrints = new Map<number, number[]>();
+
+  /** Throws when the counter already printed COUNTER_PRINT_LIMIT labels in the last 10 minutes; else counts this one. */
+  private takeCounterQuota(userId: number) {
+    const now = Date.now();
+    const recent = (this.counterPrints.get(userId) ?? []).filter((t) => now - t < COUNTER_WINDOW_MS);
+    if (recent.length >= COUNTER_PRINT_LIMIT) {
+      this.counterPrints.set(userId, recent);
+      throw new AppError('RATE_LIMITED', `הודפסו ${COUNTER_PRINT_LIMIT} מדבקות ב-10 הדקות האחרונות. אם צריך עוד, פנו למנהל.`);
+    }
+    recent.push(now);
+    this.counterPrints.set(userId, recent);
+  }
+
+  async start(actor: User, rawSn: string, printerKey?: string, opts: { counterQuota?: boolean } = {}) {
     const { sn, key } = await this.admit(rawSn, printerKey);
+    if (opts.counterQuota) {
+      try {
+        this.takeCounterQuota(actor.id);
+      } catch (e) {
+        this.recent.delete(sn);
+        throw e;
+      }
+    }
     const id = randomUUID();
     const now = Date.now();
     for (const [k, j] of this.jobs) if (now - j.at > JOB_TTL_MS) this.jobs.delete(k);

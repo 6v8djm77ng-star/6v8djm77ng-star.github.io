@@ -137,10 +137,15 @@ export async function buildApp(opts: {
     const sn = z.string().min(1).max(20).parse((req.params as { sn: string }).sn);
     const body = z.object({ printer: z.string().regex(/^[a-z0-9_-]{1,20}$/).optional() }).parse(req.body ?? {});
     const me = u(req);
-    if (me.role !== 'manager' && !s.rounds.assignmentFor(me.id)) {
+    const isManager = me.role === 'manager';
+    if (!isManager && !s.rounds.assignmentFor(me.id)) {
       throw new AppError('FORBIDDEN', 'הדפסת מדבקה זמינה לסופר רק כשהוא משובץ לסבב פעיל');
     }
-    return reply.status(202).send(await s.labels.start(me, sn, me.role === 'manager' ? body.printer : undefined));
+    // 22.12 red team: a counter prints only units of his round and warehouse, and at most 20 in 10 minutes.
+    if (!isManager && !s.rounds.serialInAssignment(me.id, sn)) {
+      throw new AppError('FORBIDDEN', 'המס"ד לא נמצא במחסן שבו אתה סופר. הדפסת מדבקה למכשיר אחר – דרך מנהל.');
+    }
+    return reply.status(202).send(await s.labels.start(me, sn, isManager ? body.printer : undefined, { counterQuota: !isManager }));
   });
   app.get('/api/labels/jobs/:id', anyUser, async (req) => {
     const id = z.string().uuid().parse((req.params as { id: string }).id);

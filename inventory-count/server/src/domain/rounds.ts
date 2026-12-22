@@ -340,6 +340,21 @@ export class RoundService {
   }
 
   /** The active round + zone a counter works in. */
+  /**
+   * 22.12 red team: a counter prints a label only for a unit of his own round and warehouse, as SAP had it when the
+   * round opened (internal serial or the T/M/B label number). Stops printing labels of units in other warehouses.
+   */
+  serialInAssignment(userId: number, sn: string) {
+    const a = this.assignmentFor(userId);
+    if (!a) return false;
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM snapshot_serials WHERE round_id=? AND warehouse=?
+           AND (serial=? COLLATE NOCASE OR mnf_serial=? COLLATE NOCASE) LIMIT 1`,
+      )
+      .get(a.roundId, a.warehouse, sn.trim(), sn.trim());
+  }
+
   assignmentFor(userId: number) {
     return this.db
       .prepare(
