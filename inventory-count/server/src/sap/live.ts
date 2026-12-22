@@ -315,6 +315,17 @@ export class LiveSapGateway implements SapGateway {
         WarehouseCode: l.warehouse,
         CountedQuantity: l.countedQty,
         Counted: 'tYES',
+        // Maly 22.12: the serials found go into the counting document, so she does not pick them again in SAP.
+        // Only serials SAP already holds in this warehouse (from the round's snapshot); extras stay manual.
+        ...(l.serials?.length
+          ? {
+              InventoryCountingSerialNumbers: l.serials.map((x) => ({
+                InternalSerialNumber: x.serial,
+                ...(x.mnfSerial ? { ManufacturerSerialNumber: x.mnfSerial } : {}),
+                Quantity: 1,
+              })),
+            }
+          : {}),
       })),
     })) as { DocumentEntry: number; DocumentNumber: number };
     return { docEntry: doc.DocumentEntry, docNum: doc.DocumentNumber };

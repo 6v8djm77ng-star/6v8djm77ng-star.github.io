@@ -467,6 +467,23 @@ export class RoundService {
       .all(roundId, roundId) as { warehouse: string; itemCode: string; itemName: string; sapQty: number; countedQty: number }[];
   }
 
+  /**
+   * Serials found for one item in this round (count or recount), limited to units SAP holds in this warehouse
+   * (snapshot). A serial typed as an exception item (not in SAP) is not here: it is added by hand in SAP.
+   */
+  countedSerials(roundId: number, warehouse: string, itemCode: string) {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT a.serial, s.mnf_serial AS mnfSerial
+         FROM count_actions a
+         JOIN snapshot_serials s ON s.round_id=a.round_id AND s.warehouse=a.warehouse AND s.item_code=a.item_code AND s.serial=a.serial
+         WHERE a.round_id=? AND a.warehouse=? AND a.item_code=? AND a.serial IS NOT NULL AND a.status='saved'
+           AND a.type IN ('count','recount')
+         ORDER BY a.serial`,
+      )
+      .all(roundId, warehouse, itemCode) as { serial: string; mnfSerial: string | null }[];
+  }
+
   /** Items with stock that nobody counted. Informational only: they stay as they are in SAP. */
   private uncountedWithStock(roundId: number) {
     return (
@@ -708,7 +725,12 @@ export class RoundService {
           reference: `ספירה #${round.id} ${round.name}`.slice(0, 250),
           ref2: sapReference(round.id),
           countDate: localDate(),
-          lines: lines.map((l) => ({ itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty })),
+          lines: lines.map((l) => {
+            const found = this.countedSerials(roundId, l.warehouse, l.itemCode);
+            // more serials than the approved quantity would be refused by SAP and stop the whole document
+            const serials = found.length <= l.countedQty ? found : [];
+            return { itemCode: l.itemCode, warehouse: l.warehouse, countedQty: l.countedQty, ...(serials.length ? { serials } : {}) };
+          }),
         });
       } catch (e) {
         audit(this.db, actor.id, 'round.sap_send_failed', 'round', roundId, { error: String(e) });

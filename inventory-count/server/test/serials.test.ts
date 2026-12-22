@@ -88,12 +88,35 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect((await count('022206', 1, { serial: 'T4530' })).status).toBe(200);
   });
 
-  it('SAP document unchanged in shape: quantity per item (serial detail stays in the system)', async () => {
+  it('SAP counting document carries the serials found, per item (Maly 22.12)', async () => {
     await count('022205', 1, { serial: 'T4492' });
+    await count('20216', 1, { serial: 'M1190' });
+    await count('20216', 1, { serial: 'M2016' });
     await call('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
     expect((await call('POST', `/api/rounds/${roundId}/close`, { confirmed: true })).status).toBe(200);
     expect((await call('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
-    expect(sap.createdDocuments[0]!.lines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1 }]);
+    expect(sap.createdDocuments[0]!.lines).toEqual([
+      { itemCode: '022205', warehouse: '3', countedQty: 1, serials: [{ serial: 'T4492', mnfSerial: 'T4492' }] },
+      {
+        itemCode: '20216',
+        warehouse: '3',
+        countedQty: 2,
+        serials: [
+          { serial: 'M1190', mnfSerial: 'M1190' },
+          { serial: 'M2016', mnfSerial: 'M2016' },
+        ],
+      },
+    ]);
+  });
+
+  it('a cancelled serial is not sent to SAP', async () => {
+    const a = (await count('20216', 1, { serial: 'M1190' })).body.result;
+    await call('POST', `/api/counts/${a.actionId}/cancel`, { reason: 'טעות' });
+    await count('20216', 1, { serial: 'M1193' });
+    await call('POST', `/api/rounds/${roundId}/status`, { status: 'review' });
+    await call('POST', `/api/rounds/${roundId}/close`, { confirmed: true });
+    expect((await call('POST', `/api/rounds/${roundId}/send-to-sap`)).status).toBe(200);
+    expect(sap.createdDocuments[0]!.lines.find((l) => l.itemCode === '20216')!.serials).toEqual([{ serial: 'M1193', mnfSerial: 'M1193' }]);
   });
 
   it('posting leaves a serial item with a variance for manual posting in SAP (serials are chosen there)', async () => {

@@ -39,7 +39,13 @@ export interface InventoryCountingInput {
   /** Reference2 in SAP (max 11): the round's unique mark, used to find a document whose answer was lost */
   ref2?: string;
   countDate: string; // YYYY-MM-DD
-  lines: { itemCode: string; warehouse: string; countedQty: number }[];
+  lines: {
+    itemCode: string;
+    warehouse: string;
+    countedQty: number;
+    /** Serial-managed items: the units found in this round (SAP OSRN.DistNumber + manufacturer serial). */
+    serials?: { serial: string; mnfSerial?: string | null }[];
+  }[];
 }
 
 export interface CountingDocLine {
