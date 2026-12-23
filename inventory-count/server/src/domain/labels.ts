@@ -9,8 +9,11 @@ import type { User } from './users.js';
 const SN = /^[TMB]\d{1,9}$/;
 const DEDUPE_MS = 15000;
 const JOB_TTL_MS = 10 * 60 * 1000;
-/** 22.12 red team: a counter can not flood the warehouse printer (managers are not limited). */
-export const COUNTER_PRINT_LIMIT = 20;
+/**
+ * 22.12 red team: a counter can not flood the warehouse printer (managers are not limited).
+ * 23.12 (Shay): 20 stopped real work (relabelling old units); 200 in 10 minutes is a label every 3 s, above any real pace.
+ */
+export const COUNTER_PRINT_LIMIT = 200;
 const COUNTER_WINDOW_MS = 10 * 60 * 1000;
 
 export class LabelService {

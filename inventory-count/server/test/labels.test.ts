@@ -4,6 +4,7 @@ import { openDatabase } from '../src/db/database.js';
 import { buildApp, createServices } from '../src/http/app.js';
 import { MockSapGateway } from '../src/sap/mock.js';
 import { httpLabelPrinter, type LabelPrinter } from '../src/labels/printer.js';
+import { COUNTER_PRINT_LIMIT } from '../src/domain/labels.js';
 
 async function appWith(labelPrinter?: LabelPrinter, labelDefaultPrinter?: string) {
   const db = openDatabase(':memory:');
@@ -132,7 +133,7 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     expect(eng.seen.some((x) => /printer=lab|\/lab\b/.test(x.url ?? ''))).toBe(false);
   });
 
-  it('a counter prints at most 20 labels in 10 minutes; a manager is not limited (red team 22.12)', async () => {
+  it('a counter prints at most COUNTER_PRINT_LIMIT labels in 10 minutes; a manager is not limited (red team 22.12)', async () => {
     const eng = fakeEngine((_q, s) => {
       s.setHeader('content-type', 'application/json');
       s.end(JSON.stringify({ printed: true }));
@@ -145,13 +146,13 @@ describe('print the lab label for a T/M serial (Izik 18/12)', () => {
     const zoneId = round.zones?.[0]?.id ?? (await call('GET', `/api/rounds/${round.round.id}`)).body.zones[0].id;
     await call('POST', `/api/rounds/${round.round.id}/assignments`, { userId: uid, zoneId });
     const ins = db.prepare('INSERT INTO snapshot_serials (round_id, warehouse, item_code, serial, mnf_serial) VALUES (?,?,?,?,?)');
-    for (let i = 1; i <= 22; i++) ins.run(round.round.id, '151', 'X1', `S${i}`, `T${9000 + i}`);
+    for (let i = 1; i <= COUNTER_PRINT_LIMIT + 2; i++) ins.run(round.round.id, '151', 'X1', `S${i}`, `T${9000 + i}`);
     const codes: number[] = [];
-    for (let i = 1; i <= 21; i++) codes.push((await app.inject({ method: 'POST', url: `/api/labels/T${9000 + i}/print-async`, headers: { cookie: cc } })).statusCode);
-    expect(codes.slice(0, 20).every((c) => c === 202)).toBe(true);
-    expect(codes[20]).toBe(429);
+    for (let i = 1; i <= COUNTER_PRINT_LIMIT + 1; i++) codes.push((await app.inject({ method: 'POST', url: `/api/labels/T${9000 + i}/print-async`, headers: { cookie: cc } })).statusCode);
+    expect(codes.slice(0, COUNTER_PRINT_LIMIT).every((c) => c === 202)).toBe(true);
+    expect(codes[COUNTER_PRINT_LIMIT]).toBe(429);
     // the refused one was not held as a "double tap": a manager can print it right away
-    expect((await call('POST', '/api/labels/T9021/print-async')).status).toBe(202);
+    expect((await call('POST', `/api/labels/T${9000 + COUNTER_PRINT_LIMIT + 1}/print-async`)).status).toBe(202);
     await new Promise((res) => setTimeout(res, 100));
     eng.close();
   });
