@@ -250,8 +250,11 @@ function startDiscovery() {
 
 async function appsPayload() {
   const cfg = getConfig();
-  const listed = appsOf(cfg);
-  const knownPorts = new Set(listed.map((a) => a.port));
+  const configured = appsOf(cfg);
+  // Test environments (env: "test") stay out of the portal unless apps.json sets "showTestApps": true.
+  // Their ports still count as known, so discovery does not re-add them as "new" apps.
+  const listed = cfg.showTestApps ? configured : configured.filter((a) => (a.env || 'prod') !== 'test');
+  const knownPorts = new Set(configured.map((a) => a.port));
   const auto = (cfg.discovery && cfg.discovery.enabled ? discovered : [])
     .filter((x) => !knownPorts.has(x.port))
     .map((x) => ({
