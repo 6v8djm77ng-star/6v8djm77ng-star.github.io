@@ -226,6 +226,36 @@ const migrations: string[] = [
   CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
   CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
   `,
+  // v10 (Izik 27.12, Maly's EasySale-style flow): several closed rounds become one SAP counting document.
+  // An item counted in more than one of them is summed by default; a manager approves each such item (or picks one round).
+  `
+  CREATE TABLE consolidations (
+    id                    INTEGER PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    created_by            INTEGER NOT NULL REFERENCES users(id),
+    created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    sap_doc_entry         INTEGER,
+    sap_doc_num           INTEGER,
+    sap_sent_at           TEXT,
+    sap_sent_by           INTEGER REFERENCES users(id),
+    sap_send_attempted_at TEXT,
+    sap_moved_lines       TEXT
+  );
+  CREATE TABLE consolidation_rounds (
+    consolidation_id INTEGER NOT NULL REFERENCES consolidations(id),
+    round_id         INTEGER NOT NULL UNIQUE REFERENCES rounds(id),
+    PRIMARY KEY (consolidation_id, round_id)
+  );
+  CREATE TABLE consolidation_choices (
+    consolidation_id INTEGER NOT NULL REFERENCES consolidations(id),
+    warehouse        TEXT NOT NULL,
+    item_code        TEXT NOT NULL,
+    source           TEXT NOT NULL,
+    approved_by      INTEGER NOT NULL REFERENCES users(id),
+    approved_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (consolidation_id, warehouse, item_code)
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Db {

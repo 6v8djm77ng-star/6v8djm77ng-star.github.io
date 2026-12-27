@@ -30,6 +30,8 @@ export interface Round {
   sapMovedLines: MovedLine[];
   /** A send to SAP whose outcome is unknown (the answer was lost). Cleared once SAP was checked. */
   sapSendAttemptedAt: string | null;
+  /** Part of a consolidation (several rounds -> one SAP counting document). Sent only through it. */
+  consolidationId: number | null;
 }
 
 export interface MovedLine {
@@ -96,10 +98,12 @@ interface RoundRow {
   sap_manual_lines: string | null;
   sap_moved_lines: string | null;
   sap_send_attempted_at: string | null;
+  consolidation_id: number | null;
 }
 
 const ROUND_SELECT = `SELECT r.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name,
-         up.display_name AS sap_posted_by_name
+         up.display_name AS sap_posted_by_name,
+         (SELECT cr.consolidation_id FROM consolidation_rounds cr WHERE cr.round_id=r.id) AS consolidation_id
        FROM rounds r JOIN users u ON u.id=r.created_by
        LEFT JOIN users us ON us.id=r.sap_sent_by LEFT JOIN users up ON up.id=r.sap_posted_by`;
 
@@ -132,6 +136,20 @@ export class RoundService {
 
   isBusy(roundId: number) {
     return this.busy.has(roundId);
+  }
+
+  /**
+   * Runs fn while none of these rounds has another slow action running, and keeps them locked meanwhile. Used by the
+   * consolidated send, so a round can never be sent on its own and inside a consolidation at the same time.
+   */
+  async lockRounds<T>(roundIds: number[], fn: () => Promise<T>): Promise<T> {
+    if (roundIds.some((id) => this.busy.has(id))) throw new AppError('CONFLICT', BUSY_MSG);
+    roundIds.forEach((id) => this.busy.add(id));
+    try {
+      return await fn();
+    } finally {
+      roundIds.forEach((id) => this.busy.delete(id));
+    }
   }
 
   get postingEnabled() {
@@ -186,6 +204,7 @@ export class RoundService {
       sapManualLines: r.sap_manual_lines ? (JSON.parse(r.sap_manual_lines) as ManualLine[]) : [],
       sapMovedLines: r.sap_moved_lines ? (JSON.parse(r.sap_moved_lines) as MovedLine[]) : [],
       sapSendAttemptedAt: r.sap_send_attempted_at,
+      consolidationId: r.consolidation_id,
     };
   }
 
@@ -197,15 +216,8 @@ export class RoundService {
     if (warehouses.length === 0 || warehouses.some((w) => !allowed.has(w))) {
       throw new AppError('VALIDATION', 'יש לבחור מחסן מתוך המחסנים המוגדרים');
     }
-    const busy = this.db
-      .prepare(
-        `SELECT rw.warehouse, r.name FROM round_warehouses rw JOIN rounds r ON r.id=rw.round_id
-         WHERE r.status <> 'closed' AND rw.warehouse IN (${warehouses.map(() => '?').join(',')})`,
-      )
-      .get(...warehouses) as { warehouse: string; name: string } | undefined;
-    if (busy) {
-      throw new AppError('CONFLICT', `במחסן ${busy.warehouse} כבר יש סבב פעיל ("${busy.name}"). יש לסגור אותו קודם.`);
-    }
+    // Izik 27.12: several rounds may run in the same warehouse (Maly's "temporary counts"). SAP allows an item in only
+    // one open counting document per warehouse, so such rounds are sent together, as one consolidated document.
 
     let snapshot;
     try {
@@ -217,16 +229,6 @@ export class RoundService {
 
     const snapshotAt = new Date().toISOString();
     const roundId = this.db.transaction(() => {
-      // checked again here: a second click may have opened a round while the snapshot was loading
-      const busyNow = this.db
-        .prepare(
-          `SELECT rw.warehouse, r.name FROM round_warehouses rw JOIN rounds r ON r.id=rw.round_id
-           WHERE r.status <> 'closed' AND rw.warehouse IN (${warehouses.map(() => '?').join(',')})`,
-        )
-        .get(...warehouses) as { warehouse: string; name: string } | undefined;
-      if (busyNow) {
-        throw new AppError('CONFLICT', `במחסן ${busyNow.warehouse} כבר יש סבב פעיל ("${busyNow.name}"). יש לסגור אותו קודם.`);
-      }
       const info = this.db
         .prepare('INSERT INTO rounds (name, status, snapshot_trans_num, snapshot_at, created_by) VALUES (?,?,?,?,?)')
         .run(name, 'open', snapshot.lastTransNum, snapshotAt, actor.id);
@@ -258,6 +260,61 @@ export class RoundService {
       return id;
     })();
     return this.get(roundId);
+  }
+
+  /**
+   * Izik 27.12: deletes a round from the app, with everything counted in it. Never one that went to SAP (or whose
+   * send is unclear) or that belongs to a consolidation. SAP is not touched. The audit log keeps a record.
+   */
+  remove(actor: User, roundId: number, confirmText: string) {
+    const round = this.get(roundId);
+    if (confirmText.trim() !== round.name.trim()) {
+      throw new AppError('VALIDATION', 'לאישור המחיקה יש להקליד את שם הסבב בדיוק כפי שהוא מופיע');
+    }
+    if (this.busy.has(roundId)) throw new AppError('CONFLICT', BUSY_MSG);
+    if (round.sapSentAt) throw new AppError('CONFLICT', `הסבב נשלח ל-SAP (מסמך ספירה ${round.sapDocNum}) ולא ניתן למחוק אותו`);
+    if (round.sapSendAttemptedAt) {
+      throw new AppError('CONFLICT', 'שליחה של הסבב ל-SAP לא הסתיימה בבירור. יש לבדוק ב-SAP לפני מחיקה (פתיחה מחדש של הסבב בודקת זאת).');
+    }
+    if (round.consolidationId) {
+      throw new AppError('CONFLICT', `הסבב שייך לריכוז ספירות #${round.consolidationId}. יש לבטל קודם את הריכוז.`);
+    }
+    const counts = this.db
+      .prepare("SELECT COUNT(*) n FROM count_actions WHERE round_id=? AND status='saved'")
+      .get(roundId) as { n: number };
+    this.db.transaction(() => {
+      const again = this.db.prepare('SELECT sap_sent_at, sap_send_attempted_at FROM rounds WHERE id=?').get(roundId) as
+        | { sap_sent_at: string | null; sap_send_attempted_at: string | null }
+        | undefined;
+      if (!again || again.sap_sent_at || again.sap_send_attempted_at) throw new AppError('CONFLICT', 'מצב הסבב השתנה בינתיים. רעננו את המסך.');
+      if (this.db.prepare('SELECT 1 FROM consolidation_rounds WHERE round_id=?').get(roundId)) {
+        throw new AppError('CONFLICT', 'הסבב צורף בינתיים לריכוז ספירות');
+      }
+      this.db.prepare('DELETE FROM exception_photos WHERE exception_id IN (SELECT id FROM exception_items WHERE round_id=?)').run(roundId);
+      for (const t of [
+        'item_notes',
+        'approvals',
+        'recount_requests',
+        'exception_items',
+        'count_actions',
+        'assignments',
+        'snapshot_serials',
+        'barcodes',
+        'snapshot_items',
+        'zones',
+        'round_warehouses',
+      ]) {
+        this.db.prepare(`DELETE FROM ${t} WHERE round_id=?`).run(roundId);
+      }
+      this.db.prepare('DELETE FROM rounds WHERE id=?').run(roundId);
+    })();
+    audit(this.db, actor.id, 'round.deleted', 'round', roundId, {
+      name: round.name,
+      status: round.status,
+      warehouses: round.warehouses,
+      savedCounts: counts.n,
+    });
+    return { deleted: true };
   }
 
   zones(roundId: number): Zone[] {
@@ -416,6 +473,9 @@ export class RoundService {
     }
     if (round.status === 'closed' && round.sapSentAt) {
       throw new AppError('CONFLICT', 'הסבב כבר נשלח ל-SAP ולא ניתן לפתוח אותו מחדש');
+    }
+    if (round.consolidationId) {
+      throw new AppError('CONFLICT', `הסבב שייך לריכוז ספירות #${round.consolidationId}. כדי לפתוח אותו מחדש יש לבטל קודם את הריכוז.`);
     }
     if (round.status === 'closed' && round.sapSendAttemptedAt) {
       // second review 19.12: a send whose answer was lost may have created a document. Ask SAP before reopening.
@@ -716,6 +776,9 @@ export class RoundService {
       const round = this.get(roundId);
       if (round.status !== 'closed') throw new AppError('VALIDATION', 'אפשר להעביר ל-SAP רק סבב סגור');
       if (round.sapSentAt) throw new AppError('CONFLICT', `הסבב כבר הועבר ל-SAP (מסמך ספירה ${round.sapDocNum})`);
+      if (round.consolidationId) {
+        throw new AppError('CONFLICT', `הסבב שייך לריכוז ספירות #${round.consolidationId}. השליחה ל-SAP נעשית ממסך הריכוז.`);
+      }
       const all = this.sapLines(roundId);
       if (all.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
       if (all.some((l) => l.countedQty < 0)) {
@@ -771,6 +834,10 @@ export class RoundService {
     this.assertPoster(actor);
     const round = this.get(roundId);
     if (!round.sapDocEntry) throw new AppError('VALIDATION', 'הסבב עדיין לא הועבר ל-SAP');
+    if (round.consolidationId) {
+      // the document holds lines of several rounds, each with its own snapshot: the stock update is done in SAP
+      throw new AppError('VALIDATION', `מסמך הספירה ${round.sapDocNum} מרכז כמה סבבים. את עדכון המלאי עושים ב-SAP.`);
+    }
     let doc;
     try {
       doc = await this.sap.getInventoryCounting(round.sapDocEntry);

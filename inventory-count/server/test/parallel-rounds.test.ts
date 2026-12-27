@@ -4,7 +4,7 @@ import { buildApp, createServices } from '../src/http/app.js';
 import { MockSapGateway } from '../src/sap/mock.js';
 
 describe('parallel rounds (Izik 17/12)', () => {
-  it('a round on another warehouse opens while the first is still open; the same warehouse is blocked', async () => {
+  it('rounds run in parallel, on other warehouses and (since 27.12, for consolidation) on the same one', async () => {
     const services = createServices(openDatabase(':memory:'), new MockSapGateway(), {
       warehouses: [
         { code: '15', name: 'מעבדה' },
@@ -20,7 +20,6 @@ describe('parallel rounds (Izik 17/12)', () => {
     expect((await open('עודפים', '3')).statusCode).toBe(200);
     expect((await open('מעבדה', '15')).statusCode).toBe(200);
     const again = await open('עודפים 2', '3');
-    expect(again.statusCode).toBe(409);
-    expect(again.json().error.message).toMatch(/כבר יש סבב פעיל/);
+    expect(again.statusCode).toBe(200);
   });
 });

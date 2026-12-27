@@ -240,11 +240,11 @@ describe('review flow and SAP document', () => {
     expect(h.actions[0]).toMatchObject({ status: 'cancelled', cancelReason: 'נספר פעמיים' });
   });
 
-  it('paused round rejects counts; second active round on the same warehouse is rejected', async () => {
+  it('paused round rejects counts; a second round on the same warehouse opens (27.12, consolidated later)', async () => {
     await mgr('POST', `/api/rounds/${roundId}/status`, { status: 'paused' });
     expect((await count(alice, '1111', 1)).body.error.code).toBe('ROUND_NOT_ACTIVE');
     const dup = await mgr('POST', '/api/rounds', { name: 'כפול', warehouses: ['151'], zones: [] });
-    expect(dup.status).toBe(409);
+    expect(dup.status).toBe(200);
   });
 
   it('reports export as xlsx', async () => {

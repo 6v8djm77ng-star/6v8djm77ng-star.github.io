@@ -123,12 +123,12 @@ describe('SAP: one document per round, whatever the clicks', () => {
     expect((await send).status).toBe(200);
   });
 
-  it('two parallel round creations on one warehouse open only one round', async () => {
+  it('two parallel round creations on one warehouse both open (27.12: parallel rounds are consolidated later)', async () => {
     await count(k1, '1111', 1);
     await closeRound();
     const body = { name: 'x', warehouses: ['151'], zones: [] };
     const r = await Promise.all([admin('POST', '/api/rounds', body), aviad('POST', '/api/rounds', body)]);
-    expect(r.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(r.map((x) => x.status).sort()).toEqual([200, 200]);
   });
 });
 

@@ -8,6 +8,7 @@ import { z, ZodError } from 'zod';
 import type { Config } from '../config.js';
 import type { CompanyLink } from '../companies.js';
 import type { Db } from '../db/database.js';
+import { ConsolidationService } from '../domain/consolidations.js';
 import { CountingService } from '../domain/counting.js';
 import { LabelService } from '../domain/labels.js';
 import type { LabelPrinter } from '../labels/printer.js';
@@ -33,6 +34,7 @@ export interface Services {
   review: ReviewService;
   reports: ReportService;
   labels: LabelService;
+  consolidations: ConsolidationService;
 }
 
 export function createServices(
@@ -46,7 +48,8 @@ export function createServices(
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
   const labels = new LabelService(db, cfg.labelPrinter, cfg.labelDefaultPrinter);
-  return { users, rounds, counting, review, reports, labels };
+  const consolidations = new ConsolidationService(db, sap, rounds);
+  return { users, rounds, counting, review, reports, labels, consolidations };
 }
 
 export async function buildApp(opts: {
@@ -321,6 +324,29 @@ export async function buildApp(opts: {
     const body = z.object({ confirmed: z.boolean(), confirmText: z.string().max(40) }).parse(req.body);
     return s.rounds.postToSap(u(req), roundId(req), body);
   });
+
+  // Izik 27.12: delete a round from the app (never one sent to SAP or in a consolidation). Typed name confirms.
+  app.post('/api/rounds/:id/delete', manager, async (req) => {
+    const body = z.object({ confirmText: z.string().max(120) }).parse(req.body);
+    return s.rounds.remove(u(req), roundId(req), body.confirmText);
+  });
+
+  // ---------- manager: consolidations (several closed rounds -> one SAP counting document) ----------
+  const consId = (req: FastifyRequest) => z.coerce.number().int().positive().parse((req.params as { id: string }).id);
+  app.get('/api/consolidations', manager, async () => ({ consolidations: s.consolidations.list(), candidates: s.consolidations.candidates() }));
+  app.post('/api/consolidations', manager, async (req) => {
+    const body = z.object({ name: z.string().min(1).max(100), roundIds: z.array(z.number().int().positive()).min(2).max(50) }).parse(req.body);
+    return { consolidation: s.consolidations.create(u(req), body) };
+  });
+  app.get('/api/consolidations/:id', manager, async (req) => s.consolidations.view(consId(req)));
+  app.post('/api/consolidations/:id/choose', manager, async (req) => {
+    const body = z.object({ warehouse: z.string().min(1).max(20), itemCode: z.string().min(1).max(60), source: z.string().min(1).max(20) }).parse(req.body);
+    return s.consolidations.choose(u(req), consId(req), body);
+  });
+  app.post('/api/consolidations/:id/approve-all-sum', manager, async (req) => s.consolidations.approveAllSum(u(req), consId(req)));
+  app.post('/api/consolidations/:id/delete', manager, async (req) => s.consolidations.remove(u(req), consId(req)));
+  // SAP_POSTERS only: ONE open Inventory Counting document for all the rounds; does not change stock.
+  app.post('/api/consolidations/:id/send-to-sap', manager, async (req) => s.consolidations.sendToSap(u(req), consId(req)));
 
   // ---------- manager: review ----------
   app.get('/api/rounds/:id/dashboard', manager, async (req) => s.review.dashboard(roundId(req)));
