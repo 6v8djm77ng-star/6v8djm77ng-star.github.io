@@ -49,6 +49,7 @@ export function RoundsPage() {
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>מחסנים</TableCell>
                   <TableCell>סטטוס</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>צילום מצב SAP</TableCell>
+                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>סופרים</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>נפתח ע״י</TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>מסמך SAP</TableCell>
                   <TableCell align="left">ייצוא</TableCell>
@@ -71,6 +72,9 @@ export function RoundsPage() {
                       <RoundStatusChip status={r.status} sapSentAt={r.sapSentAt} sapPostedAt={r.sapPostedAt} />
                     </TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{dateTime(r.snapshotAt)}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, maxWidth: 260 }}>
+                      {r.counters?.length ? r.counters.join(', ') : '—'}
+                    </TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.createdBy}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{r.sapDocNum ? `#${r.sapDocNum}` : '—'}</TableCell>
                     <TableCell align="left" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>

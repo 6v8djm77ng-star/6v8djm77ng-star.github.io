@@ -32,6 +32,8 @@ export interface Round {
   sapSendAttemptedAt: string | null;
   /** Part of a consolidation (several rounds -> one SAP counting document). Sent only through it. */
   consolidationId: number | null;
+  /** Who counts in this round: everyone assigned to it, and anyone who saved a count in it (Izik 27.12). */
+  counters: string[];
 }
 
 export interface MovedLine {
@@ -205,6 +207,16 @@ export class RoundService {
       sapMovedLines: r.sap_moved_lines ? (JSON.parse(r.sap_moved_lines) as MovedLine[]) : [],
       sapSendAttemptedAt: r.sap_send_attempted_at,
       consolidationId: r.consolidation_id,
+      counters: (
+        this.db
+          .prepare(
+            `SELECT u.display_name n FROM users u WHERE u.id IN (
+               SELECT user_id FROM assignments WHERE round_id=?
+               UNION SELECT user_id FROM count_actions WHERE round_id=? AND status='saved')
+             ORDER BY u.display_name`,
+          )
+          .all(r.id, r.id) as { n: string }[]
+      ).map((x) => x.n),
     };
   }
 

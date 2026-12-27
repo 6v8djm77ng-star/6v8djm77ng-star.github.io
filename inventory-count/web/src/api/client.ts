@@ -62,6 +62,8 @@ export interface User {
 export type RoundStatus = 'open' | 'paused' | 'review' | 'closed';
 export interface Round {
   id: number;
+  /** Assigned counters and anyone who saved a count in the round. */
+  counters?: string[];
   name: string;
   status: RoundStatus;
   warehouses: string[];
