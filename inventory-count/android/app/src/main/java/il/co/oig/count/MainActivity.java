@@ -324,7 +324,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+        // 1.3 (Izik 27.12): the Android back button does what the page's back arrow does (close the open item, back to
+        // the scan box, previous screen). When the page has nothing left, the app goes to the background instead of closing.
+        web.evaluateJavascript("(window.__oigBack && window.__oigBack()) ? 1 : 0", v -> {
+            if ("1".equals(v)) return;
+            if (web.canGoBack()) web.goBack(); else moveTaskToBack(true);
+        });
     }
 
     @Override

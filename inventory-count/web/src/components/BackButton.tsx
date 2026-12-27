@@ -31,18 +31,40 @@ export function useBackHandler(active: boolean, onBack: () => void) {
   }, [active]);
 }
 
+declare global {
+  interface Window {
+    /** Called by the tablet app (1.3+) on the Android back button. true = handled here. */
+    __oigBack?: () => boolean;
+  }
+}
+
 export function BackButton() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const inner = useSyncExternalStore(subscribe, count) > 0;
-  if (!inner && pathname === '/') return null;
-  const back = () => {
+  /** One back step. false = nothing left to go back to in the app (the Android button then leaves the app). */
+  const step = (): boolean => {
     const h = handlers[handlers.length - 1];
-    if (h) return h.current();
+    if (h) {
+      h.current();
+      return true;
+    }
+    if (window.location.pathname === '/') return false;
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
     if (idx > 0) navigate(-1);
     else navigate('/', { replace: true });
+    return true;
   };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    window.__oigBack = () => stepRef.current();
+    return () => {
+      delete window.__oigBack;
+    };
+  }, []);
+  if (!inner && pathname === '/') return null;
+  const back = () => void step();
   return (
     <Tooltip title="חזרה">
       <IconButton onClick={back} aria-label="חזרה" edge="start" sx={{ color: 'text.primary' }}>
