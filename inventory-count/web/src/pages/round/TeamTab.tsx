@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  Divider,
   IconButton,
   MenuItem,
   Stack,
@@ -14,6 +15,8 @@ import {
   TableRow,
   TextField,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import AddRounded from '@mui/icons-material/AddRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +33,7 @@ export function TeamTab({ data }: { data: RoundData }) {
   const qc = useQueryClient();
   const whName = useWarehouseName();
   const closed = data.round.status === 'closed';
+  const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<{ users: User[] }>('/api/users').then((r) => r.users) });
   const [draft, setDraft] = useState<Record<string, string>>({});
 
@@ -121,83 +125,112 @@ export function TeamTab({ data }: { data: RoundData }) {
             קודם מגדירים אזורים, ואז משבצים אליהם סופרים.
           </Typography>
         ) : (
-          <Box sx={{ overflowX: 'auto' }}>
-            <Table size="small">
-              <TableHead>
-                <TableRow>
-                  <TableCell>משתמש</TableCell>
-                  <TableCell>תפקיד</TableCell>
-                  <TableCell sx={{ width: 260 }}>אזור</TableCell>
-                  <TableCell sx={{ width: 220 }}>סופרים איתו על המכשיר</TableCell>
-                  <TableCell>מצב</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {active.map((u) => (
-                  <TableRow key={u.id}>
-                    <TableCell sx={{ fontWeight: 600 }}>{u.displayName}</TableCell>
-                    <TableCell>{u.role === 'manager' ? 'מנהל' : 'סופר'}</TableCell>
-                    <TableCell>
-                      <TextField
-                        select
-                        size="small"
-                        fullWidth
-                        value={zoneOf(u.id)}
-                        disabled={closed || assign.isPending}
-                        onChange={(e) => assign.mutate({ userId: u.id, zoneId: e.target.value === '' ? null : Number(e.target.value) })}
-                        inputProps={{ 'aria-label': `אזור עבור ${u.displayName}` }}
-                      >
-                        <MenuItem value="">לא משובץ</MenuItem>
-                        {data.zones.map((z) => (
-                          <MenuItem key={z.id} value={z.id}>
-                            {z.warehouse} · {z.name}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                    </TableCell>
-                    <TableCell>
-                      {(() => {
-                        const a = data.assignments.find((x) => x.userId === u.id);
-                        if (!a) return '—';
-                        return (
-                          <TextField
-                            key={`${a.userId}-${a.helpers ?? ''}`}
-                            size="small"
-                            fullWidth
-                            placeholder="למשל: אבי"
-                            defaultValue={a.helpers ?? ''}
-                            disabled={closed || helpers.isPending}
-                            inputProps={{ maxLength: 100, 'aria-label': `סופרים עם ${u.displayName}` }}
-                            onBlur={(e) => {
-                              if (e.target.value.trim() !== (a.helpers ?? '')) helpers.mutate({ userId: u.id, helpers: e.target.value });
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                            }}
-                          />
-                        );
-                      })()}
-                    </TableCell>
-                    <TableCell>
-                      {(() => {
-                        const a = data.assignments.find((x) => x.userId === u.id);
-                        if (!a) return '—';
-                        return a.finishedAt ? (
-                          <Chip
-                            size="small"
-                            label={`סיים · ${dateTime(a.finishedAt)}`}
-                            sx={{ bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }}
-                          />
-                        ) : (
-                          <Chip size="small" label="סופר" variant="outlined" />
-                        );
-                      })()}
-                    </TableCell>
-                  </TableRow>
+          (() => {
+            const zoneSelect = (u: User) => (
+              <TextField
+                select
+                size="small"
+                fullWidth
+                value={zoneOf(u.id)}
+                disabled={closed || assign.isPending}
+                onChange={(e) => assign.mutate({ userId: u.id, zoneId: e.target.value === '' ? null : Number(e.target.value) })}
+                inputProps={{ 'aria-label': `אזור עבור ${u.displayName}` }}
+              >
+                <MenuItem value="">לא משובץ</MenuItem>
+                {data.zones.map((z) => (
+                  <MenuItem key={z.id} value={z.id}>
+                    {z.warehouse} · {z.name}
+                  </MenuItem>
                 ))}
-              </TableBody>
-            </Table>
-          </Box>
+              </TextField>
+            );
+            const helpersField = (u: User) => {
+              const a = data.assignments.find((x) => x.userId === u.id);
+              if (!a) return null;
+              return (
+                <TextField
+                  key={`${a.userId}-${a.helpers ?? ''}`}
+                  size="small"
+                  fullWidth
+                  placeholder="למשל: אבי"
+                  defaultValue={a.helpers ?? ''}
+                  disabled={closed || helpers.isPending}
+                  inputProps={{ maxLength: 100, 'aria-label': `סופרים עם ${u.displayName}` }}
+                  onBlur={(e) => {
+                    if (e.target.value.trim() !== (a.helpers ?? '')) helpers.mutate({ userId: u.id, helpers: e.target.value });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  }}
+                />
+              );
+            };
+            const statusChip = (u: User) => {
+              const a = data.assignments.find((x) => x.userId === u.id);
+              if (!a) return null;
+              return a.finishedAt ? (
+                <Chip
+                  size="small"
+                  label={`סיים · ${dateTime(a.finishedAt)}`}
+                  sx={{ bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }}
+                />
+              ) : (
+                <Chip size="small" label="סופר" variant="outlined" />
+              );
+            };
+            // Phone (Izik 27.12): one card per user, same controls, nothing scrolls sideways.
+            if (phone)
+              return (
+                <Stack divider={<Divider />}>
+                  {active.map((u) => (
+                    <Stack key={u.id} spacing={1.25} sx={{ p: 2 }}>
+                      <Stack direction="row" alignItems="center" spacing={1}>
+                        <Typography sx={{ fontWeight: 700, flex: 1 }}>{u.displayName}</Typography>
+                        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                          {u.role === 'manager' ? 'מנהל' : 'סופר'}
+                        </Typography>
+                        {statusChip(u)}
+                      </Stack>
+                      {zoneSelect(u)}
+                      {data.assignments.some((x) => x.userId === u.id) && (
+                        <Box>
+                          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                            סופרים איתו על המכשיר
+                          </Typography>
+                          {helpersField(u)}
+                        </Box>
+                      )}
+                    </Stack>
+                  ))}
+                </Stack>
+              );
+            return (
+              <Box sx={{ overflowX: 'auto' }}>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>משתמש</TableCell>
+                      <TableCell>תפקיד</TableCell>
+                      <TableCell sx={{ width: 260 }}>אזור</TableCell>
+                      <TableCell sx={{ width: 220 }}>סופרים איתו על המכשיר</TableCell>
+                      <TableCell>מצב</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {active.map((u) => (
+                      <TableRow key={u.id}>
+                        <TableCell sx={{ fontWeight: 600 }}>{u.displayName}</TableCell>
+                        <TableCell>{u.role === 'manager' ? 'מנהל' : 'סופר'}</TableCell>
+                        <TableCell>{zoneSelect(u)}</TableCell>
+                        <TableCell>{helpersField(u) ?? '—'}</TableCell>
+                        <TableCell>{statusChip(u) ?? '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Box>
+            );
+          })()
         )}
       </Section>
     </Box>

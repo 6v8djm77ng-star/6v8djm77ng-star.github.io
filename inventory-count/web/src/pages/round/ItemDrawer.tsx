@@ -50,12 +50,7 @@ export function ItemDrawer({
   onOpen?: (t: Target) => void;
 }) {
   return (
-    <Drawer
-      anchor="right"
-      open={!!target}
-      onClose={onClose}
-      PaperProps={{ sx: { width: { xs: '100%', sm: 560 }, maxWidth: '100%' } }}
-    >
+    <Drawer anchor="right" open={!!target} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 560 }, maxWidth: '100%' } }}>
       {target && (
         <ItemDetail
           key={`${target.warehouse}-${target.itemCode}`}
@@ -172,7 +167,12 @@ function ItemDetail({
           </Typography>
           <Typography variant="body2">
             מק״ט <span dir="ltr">{target.itemCode}</span> · מחסן {target.warehouse}
-            {h.data?.barcodes[0] ? <> · ברקוד <span dir="ltr">{h.data.barcodes[0]}</span></> : null}
+            {h.data?.barcodes[0] ? (
+              <>
+                {' '}
+                · ברקוד <span dir="ltr">{h.data.barcodes[0]}</span>
+              </>
+            ) : null}
           </Typography>
         </Box>
         <IconButton aria-label="סגירה" onClick={onClose}>
@@ -186,13 +186,25 @@ function ItemDetail({
         ) : (
           <Stack spacing={3}>
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 2 }}>
-              <Field label="יתרת SAP (צילום מצב)" strong>{num(h.data.sapQty)}</Field>
-              <Field label="נספר" strong>{num(s?.counted)}</Field>
-              <Field label="ספירה חוזרת" strong>{num(s?.recounted)}</Field>
-              <Field label="כמות סופית" strong>{num(s?.finalQty)}</Field>
-              <Field label="הפרש" strong>{signed(s?.diff)}</Field>
+              <Field label="יתרת SAP (צילום מצב)" strong>
+                {num(h.data.sapQty)}
+              </Field>
+              <Field label="נספר" strong>
+                {num(s?.counted)}
+              </Field>
+              <Field label="ספירה חוזרת" strong>
+                {num(s?.recounted)}
+              </Field>
+              <Field label="כמות סופית" strong>
+                {num(s?.finalQty)}
+              </Field>
+              <Field label="הפרש" strong>
+                {signed(s?.diff)}
+              </Field>
               <Box>
-                <Typography variant="body2" sx={{ fontSize: '0.8rem', mb: 0.5 }}>מצב</Typography>
+                <Typography variant="body2" sx={{ fontSize: '0.8rem', mb: 0.5 }}>
+                  מצב
+                </Typography>
                 <Stack spacing={0.5} alignItems="flex-start">
                   {s && <ItemStateChip state={s.state} />}
                   {s?.comparison && <ComparisonChip value={s.comparison} />}
@@ -215,7 +227,12 @@ function ItemDetail({
                       icon={x.found ? <CheckRounded /> : undefined}
                       {...(() => {
                         const sn = label.printable(x.mnfSerial, x.serial);
-                        return sn ? { onDelete: () => label.print(sn), deleteIcon: label.pendingSn === sn ? <CircularProgress size={16} /> : <PrintRounded aria-label={`הדפסת מדבקה ${sn}`} /> } : {};
+                        return sn
+                          ? {
+                              onDelete: () => label.print(sn),
+                              deleteIcon: label.pendingSn === sn ? <CircularProgress size={16} /> : <PrintRounded aria-label={`הדפסת מדבקה ${sn}`} />,
+                            }
+                          : {};
                       })()}
                     />
                   ))}
@@ -230,27 +247,37 @@ function ItemDetail({
             )}
 
             <Box>
-              <Typography variant="h4" sx={{ mb: 1 }}>היסטוריית ספירות</Typography>
+              <Typography variant="h4" sx={{ mb: 1 }}>
+                היסטוריית ספירות
+              </Typography>
               {h.data.actions.length === 0 ? (
                 <Typography variant="body2">הפריט עוד לא נספר.</Typography>
               ) : (
                 <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
-                  <Table size="small">
+                  {/* quantity first, so a phone never cuts it off; zone folds under the counter's name on a phone (Izik 27.12) */}
+                  <Table size="small" sx={{ '& td, & th': { px: { xs: 1, sm: 2 } } }}>
                     <TableHead>
                       <TableRow>
-                        <TableCell>זמן</TableCell>
+                        <TableCell>כמות</TableCell>
                         <TableCell>סופר</TableCell>
-                        <TableCell>אזור</TableCell>
+                        <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>אזור</TableCell>
                         <TableCell>סוג</TableCell>
-                        <TableCell align="left">כמות</TableCell>
+                        <TableCell>זמן</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {h.data.actions.map((a) => (
                         <TableRow key={a.id} sx={{ opacity: a.status === 'cancelled' ? 0.55 : 1 }}>
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{dateTime(a.createdAt)}</TableCell>
-                          <TableCell>{a.userName}</TableCell>
-                          <TableCell>{a.zoneName ?? '—'}</TableCell>
+                          <TableCell sx={{ fontWeight: 700, textDecoration: a.status === 'cancelled' ? 'line-through' : 'none' }}>
+                            {num(a.qty)}
+                          </TableCell>
+                          <TableCell>
+                            {a.userName}
+                            <Typography variant="body2" sx={{ fontSize: '0.75rem', display: { xs: 'block', sm: 'none' } }}>
+                              אזור {a.zoneName ?? '—'}
+                            </Typography>
+                          </TableCell>
+                          <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>{a.zoneName ?? '—'}</TableCell>
                           <TableCell>
                             {TYPE_HE[a.type]}
                             {a.serial && (
@@ -264,8 +291,8 @@ function ItemDetail({
                               </Typography>
                             )}
                           </TableCell>
-                          <TableCell align="left" sx={{ fontWeight: 700, textDecoration: a.status === 'cancelled' ? 'line-through' : 'none' }}>
-                            {num(a.qty)}
+                          <TableCell sx={{ whiteSpace: { sm: 'nowrap' }, fontSize: { xs: '0.75rem', sm: 'inherit' } }}>
+                            {dateTime(a.createdAt)}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -277,7 +304,9 @@ function ItemDetail({
 
             {h.data.notes.length > 0 && (
               <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: tokens.accentTint }}>
-                <Typography variant="h4" sx={{ mb: 1 }}>הערות סופרים</Typography>
+                <Typography variant="h4" sx={{ mb: 1 }}>
+                  הערות סופרים
+                </Typography>
                 <Stack spacing={1}>
                   {h.data.notes.map((n) => (
                     <Box key={n.id}>
@@ -293,7 +322,9 @@ function ItemDetail({
 
             {h.data.recounts.length > 0 && (
               <Box>
-                <Typography variant="h4" sx={{ mb: 1 }}>בקשות לספירה חוזרת</Typography>
+                <Typography variant="h4" sx={{ mb: 1 }}>
+                  בקשות לספירה חוזרת
+                </Typography>
                 {h.data.recounts.map((r) => (
                   <Typography key={r.id} variant="body2" sx={{ color: 'text.primary' }}>
                     {dateTime(r.createdAt)} · {r.createdBy}
@@ -311,7 +342,14 @@ function ItemDetail({
                 <Typography variant="h4">הוראה לספירה חוזרת</Typography>
                 <Typography variant="body2">הספירה החוזרת נשמרת בנפרד ולא דורסת את המקורית.</Typography>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField select size="small" label="סופר" value={assignee} onChange={(e) => setAssignee(e.target.value === '' ? '' : Number(e.target.value))} sx={{ minWidth: 180 }}>
+                  <TextField
+                    select
+                    size="small"
+                    label="סופר"
+                    value={assignee}
+                    onChange={(e) => setAssignee(e.target.value === '' ? '' : Number(e.target.value))}
+                    sx={{ minWidth: 180 }}
+                  >
                     <MenuItem value="">כל סופר במחסן</MenuItem>
                     {data.assignments
                       .filter((a) => a.warehouse === target.warehouse)
@@ -365,9 +403,7 @@ function ItemDetail({
                     fullWidth
                   />
                 </Stack>
-                {uncounted && approveQty === '' && (
-                  <Typography variant="body2">הפריט לא נספר. כדי לאשר, הקלידו כמות.</Typography>
-                )}
+                {uncounted && approveQty === '' && <Typography variant="body2">הפריט לא נספר. כדי לאשר, הקלידו כמות.</Typography>}
                 {zeroUncounted && (
                   <Alert severity="warning">
                     הפריט לא נספר, ואישור 0 יאפס את המלאי שלו ב-SAP (יתרה היום: {num(h.data.sapQty)}).
@@ -378,9 +414,7 @@ function ItemDetail({
                     />
                   </Alert>
                 )}
-                {(approve.error || revoke.error) && (
-                  <Alert severity="error">{((approve.error ?? revoke.error) as ApiError).message}</Alert>
-                )}
+                {(approve.error || revoke.error) && <Alert severity="error">{((approve.error ?? revoke.error) as ApiError).message}</Alert>}
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                   {next && onOpen && (
                     <Button variant="contained" onClick={() => doApprove(true)} disabled={!canApprove}>

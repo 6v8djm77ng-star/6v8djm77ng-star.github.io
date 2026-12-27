@@ -21,7 +21,11 @@ export function ComparisonChip({ value, size = 'small' }: { value: Comparison | 
   return (
     <Chip
       size={size}
-      icon={<Box component="span" sx={{ display: 'flex', color: `${s.fg} !important` }}>{s.icon}</Box>}
+      icon={
+        <Box component="span" sx={{ display: 'flex', color: `${s.fg} !important` }}>
+          {s.icon}
+        </Box>
+      }
       label={CMP_HE[value]}
       sx={{ color: s.fg, bgcolor: s.bg }}
     />
@@ -54,15 +58,7 @@ export function roundStage(r: { status: RoundStatus; sapSentAt?: string | null; 
   return { label, fg: c.fg, bg: c.bg };
 }
 
-export function RoundStatusChip({
-  status,
-  sapSentAt,
-  sapPostedAt,
-}: {
-  status: RoundStatus;
-  sapSentAt?: string | null;
-  sapPostedAt?: string | null;
-}) {
+export function RoundStatusChip({ status, sapSentAt, sapPostedAt }: { status: RoundStatus; sapSentAt?: string | null; sapPostedAt?: string | null }) {
   const s = roundStage({ status, sapSentAt, sapPostedAt });
   return <Chip size="small" label={s.label} sx={{ color: s.fg, bgcolor: s.bg }} />;
 }
@@ -90,7 +86,10 @@ export function OnlineBadge({ online }: { online: boolean }) {
       sx={{ color: online ? tokens.success : tokens.danger, fontWeight: 600, fontSize: '0.875rem' }}
     >
       {online ? <CloudDoneOutlined fontSize="small" /> : <CloudOffOutlined fontSize="small" />}
-      <span>{online ? 'מחובר' : 'אין חיבור'}</span>
+      {/* phones keep the word only when offline: that is the state the user must notice */}
+      <Box component="span" sx={online ? { display: { xs: 'none', sm: 'inline' } } : undefined}>
+        {online ? 'מחובר' : 'אין חיבור'}
+      </Box>
     </Stack>
   );
 }
@@ -102,7 +101,11 @@ export function EmptyState({ title, children, icon }: { title: string; children?
       <Typography variant="h4" color="text.primary">
         {title}
       </Typography>
-      {children && <Typography variant="body2" sx={{ maxWidth: 420 }}>{children}</Typography>}
+      {children && (
+        <Typography variant="body2" sx={{ maxWidth: 420 }}>
+          {children}
+        </Typography>
+      )}
     </Stack>
   );
 }

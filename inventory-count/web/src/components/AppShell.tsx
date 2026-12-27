@@ -39,7 +39,7 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
           borderBottom: `1px solid ${tokens.line}`,
         }}
       >
-        <Toolbar sx={{ gap: { xs: 1, sm: 2 }, minHeight: { xs: 56, sm: 60 } }}>
+        <Toolbar sx={{ gap: { xs: 0.5, sm: 2 }, minHeight: { xs: 56, sm: 60 }, px: { xs: 1, sm: 2 } }}>
           <BackButton />
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Box
@@ -129,9 +129,18 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
           >
             <KeyRounded fontSize="small" />
           </IconButton>
-          <Button color="inherit" onClick={logout} startIcon={<LogoutRounded />} sx={{ color: tokens.inkMuted, minWidth: 0, whiteSpace: 'nowrap' }}>
+          <Button
+            color="inherit"
+            onClick={logout}
+            startIcon={<LogoutRounded />}
+            sx={{ color: tokens.inkMuted, minWidth: 0, whiteSpace: 'nowrap', display: { xs: 'none', sm: 'inline-flex' } }}
+          >
             יציאה
           </Button>
+          {/* phones: icon only, so the top bar fits a 360px screen (Izik 27.12) */}
+          <IconButton onClick={logout} aria-label="יציאה" title="יציאה" sx={{ display: { xs: 'inline-flex', sm: 'none' }, color: tokens.inkMuted }}>
+            <LogoutRounded fontSize="small" />
+          </IconButton>
         </Toolbar>
         {user.role === 'manager' && (
           <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'flex', sm: 'none' }, px: 1, pb: 1 }}>
