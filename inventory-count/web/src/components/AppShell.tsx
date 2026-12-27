@@ -60,6 +60,7 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
               <NavButton to="/" end>
                 סבבי ספירה
               </NavButton>
+              <NavButton to="/consolidations">ריכוז ספירות</NavButton>
               <NavButton to="/users">משתמשים</NavButton>
             </Stack>
           )}
@@ -101,6 +102,7 @@ export function AppShell({ user, children }: { user: User; children: ReactNode }
             <NavButton to="/" end>
               סבבי ספירה
             </NavButton>
+            <NavButton to="/consolidations">ריכוז ספירות</NavButton>
             <NavButton to="/users">משתמשים</NavButton>
           </Stack>
         )}

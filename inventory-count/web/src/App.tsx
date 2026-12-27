@@ -10,6 +10,7 @@ import { RoundsPage } from './pages/RoundsPage';
 import { RoundNewPage } from './pages/RoundNewPage';
 import { RoundPage } from './pages/RoundPage';
 import { UsersPage } from './pages/UsersPage';
+import { ConsolidationPage, ConsolidationsPage } from './pages/ConsolidationsPage';
 import { PrintReportPage } from './pages/PrintReportPage';
 import { MetaContext } from './hooks';
 
@@ -80,6 +81,8 @@ export function App() {
               <Route path="/" element={<RoundsPage />} />
               <Route path="/rounds/new" element={<RoundNewPage />} />
               <Route path="/rounds/:id/*" element={<RoundPage />} />
+              <Route path="/consolidations" element={<ConsolidationsPage />} />
+              <Route path="/consolidations/:id" element={<ConsolidationPage />} />
               <Route path="/users" element={<UsersPage me={user} />} />
               <Route path="/count/:roundId" element={<CounterPage user={user} />} />
             </>

@@ -17,6 +17,7 @@ import {
 import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
 import PictureAsPdfOutlined from '@mui/icons-material/PictureAsPdfOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link as RouterLink } from 'react-router-dom';
 import { api, ApiError, type FreezeCheck, type Round } from '../../api/client';
 import { dateTime, num, signed } from '../../format';
 import { tokens } from '../../theme/theme';
@@ -225,7 +226,7 @@ function SapTransfer({ round }: { round: Round }) {
   const posting = useQuery({
     queryKey: ['posting-preview', round.id],
     queryFn: () => api.get<PostingPreview>(`/api/rounds/${round.id}/posting-preview`),
-    enabled: poster && !!round.sapSentAt && !round.sapPostedAt,
+    enabled: poster && !!round.sapSentAt && !round.sapPostedAt && !round.consolidationId,
   });
   const post = useMutation({
     mutationFn: () =>
@@ -261,6 +262,17 @@ function SapTransfer({ round }: { round: Round }) {
             </Alert>
             {round.sapMovedLines.length > 0 && <MovedLines lines={round.sapMovedLines} />}
           </Stack>
+        ) : round.consolidationId ? (
+          <Alert
+            severity="info"
+            action={
+              <Button color="inherit" size="small" component={RouterLink} to={`/consolidations/${round.consolidationId}`}>
+                לריכוז
+              </Button>
+            }
+          >
+            הסבב שייך לריכוז ספירות #{round.consolidationId}. ההעברה ל-SAP נעשית ממסך הריכוז, כמסמך ספירה אחד לכל הסבבים.
+          </Alert>
         ) : round.status !== 'closed' ? (
           <Alert severity="info">אפשר להעביר ל-SAP רק אחרי סגירת הסבב.</Alert>
         ) : !poster ? (
@@ -315,6 +327,11 @@ function SapTransfer({ round }: { round: Round }) {
           </Stack>
         ) : !round.sapSentAt ? (
           <Alert severity="info">אחרי שלב 1.</Alert>
+        ) : round.consolidationId ? (
+          <Alert severity="info">
+            מסמך הספירה {round.sapDocNum} מרכז כמה סבבים (ריכוז #{round.consolidationId}). את עדכון המלאי עושים ב-SAP: Inventory Posting ← "העתק מ" ←
+            מסמך ספירה {round.sapDocNum}.
+          </Alert>
         ) : !poster ? (
           <Alert severity="info">ממתין לאישור סופי של המשתמש המורשה.</Alert>
         ) : posting.isLoading ? (

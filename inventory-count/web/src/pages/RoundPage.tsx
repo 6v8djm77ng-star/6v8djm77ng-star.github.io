@@ -16,6 +16,7 @@ import { CloseTab } from './round/CloseTab';
 import { ExportButton } from './RoundsPage';
 import { ReviewClosePanel } from './round/ReviewClosePanel';
 import { FinishCountDialog } from './round/FinishCountDialog';
+import { DeleteRoundButton } from './round/DeleteRoundButton';
 import { useEffect, useState } from 'react';
 
 export interface RoundData {
@@ -78,6 +79,12 @@ export function RoundPage() {
           <Typography variant="body2" sx={{ mt: 0.5 }}>
             סבב #{round.id} · מחסנים {round.warehouses.join(', ')} · צילום מצב SAP {dateTime(round.snapshotAt)} · נפתח ע״י {round.createdBy}
             {round.sapPostingNum ? ` · המלאי עודכן ב-SAP (מסמך ${round.sapPostingNum})` : round.sapDocNum ? ` · מסמך ספירה ${round.sapDocNum} ב-SAP (טיוטה)` : ''}
+            {round.consolidationId ? (
+              <>
+                {' · '}
+                <RouterLink to={`/consolidations/${round.consolidationId}`}>שייך לריכוז ספירות #{round.consolidationId}</RouterLink>
+              </>
+            ) : null}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -107,6 +114,7 @@ export function RoundPage() {
               החזרה לספירה
             </Button>
           )}
+          <DeleteRoundButton round={round} />
         </Stack>
       </Stack>
       <FinishCountDialog

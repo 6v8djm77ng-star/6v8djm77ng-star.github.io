@@ -88,6 +88,46 @@ export interface Round {
   }[];
   /** counted items that moved in SAP after the snapshot: not updated automatically */
   sapMovedLines: { itemCode: string; warehouse: string; itemName: string; countedQty: number; sapQty: number; stage: 'send' | 'post' }[];
+  /** a send to SAP whose answer was lost: SAP is checked before anything else is done with the round */
+  sapSendAttemptedAt?: string | null;
+  /** part of a consolidation: sent to SAP only together with its other rounds */
+  consolidationId: number | null;
+}
+export interface Consolidation {
+  id: number;
+  name: string;
+  createdAt: string;
+  createdBy: string;
+  rounds: { id: number; name: string; warehouses: string[]; closedAt: string | null }[];
+  sapDocEntry: number | null;
+  sapDocNum: number | null;
+  sapSentAt: string | null;
+  sapSentBy: string | null;
+  sapSendAttemptedAt: string | null;
+  sapMovedLines: Round['sapMovedLines'];
+}
+export interface ConsolidationCandidate {
+  id: number;
+  name: string;
+  warehouses: string[];
+  closedAt: string | null;
+  lines: number;
+}
+export interface ConsolidatedLine {
+  warehouse: string;
+  itemCode: string;
+  itemName: string;
+  contributions: { roundId: number; roundName: string; qty: number }[];
+  /** 'sum', a round id, or null = not approved yet */
+  choice: string | null;
+  qty: number;
+}
+export interface ConsolidationView {
+  consolidation: Consolidation;
+  totalLines: number;
+  overlaps: ConsolidatedLine[];
+  pendingOverlaps: number;
+  negative: number;
 }
 export interface Zone {
   id: number;
