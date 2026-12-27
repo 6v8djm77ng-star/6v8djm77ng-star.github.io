@@ -6,6 +6,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Insets;
@@ -16,6 +17,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -34,6 +36,11 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /**
  * The count screen of server2025 in a full-screen WebView.
@@ -57,6 +64,8 @@ public class MainActivity extends Activity {
     private WebChromeClient.FileChooserParams pendingChooser;
     private Uri photoUri;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private volatile boolean updating;
+    private File pendingInstall;
     private final Runnable loadTimeout = () -> {
         web.stopLoading();
         showOffline();
@@ -143,6 +152,7 @@ public class MainActivity extends Activity {
     private void download(String url, String userAgent, String disposition, String mime, long length) {
         Uri u = Uri.parse(url);
         if (!isOurs(u)) { openExternal(u); return; }
+        if (u.getPath() != null && u.getPath().endsWith(".apk")) { selfUpdate(url, userAgent); return; }
         try {
             String name = URLUtil.guessFileName(url, disposition, mime);
             DownloadManager.Request r = new DownloadManager.Request(u)
@@ -157,6 +167,85 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "ההורדה נכשלה", Toast.LENGTH_LONG).show();
         }
+    }
+
+    // ---------- self update (1.2, Izik 27.12): "עדכון" opens the installer, no hunting in the notifications ----------
+
+    private long versionOf(PackageInfo p) {
+        return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
+    }
+
+    private void selfUpdate(String url, String userAgent) {
+        if (updating) return;
+        updating = true;
+        Toast.makeText(this, "מוריד עדכון…", Toast.LENGTH_SHORT).show();
+        String cookie = CookieManager.getInstance().getCookie(url);
+        new Thread(() -> {
+            String error = null;
+            File out = null;
+            try {
+                File dir = new File(getCacheDir(), PhotoProvider.UPDATE_DIR);
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("no cache dir");
+                File tmp = new File(dir, PhotoProvider.UPDATE_FILE + ".part");
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(60000);
+                c.setRequestProperty("User-Agent", userAgent);
+                if (cookie != null) c.setRequestProperty("Cookie", cookie);
+                if (c.getResponseCode() != 200) throw new IllegalStateException("HTTP " + c.getResponseCode());
+                try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+                } finally {
+                    c.disconnect();
+                }
+                out = new File(dir, PhotoProvider.UPDATE_FILE);
+                if (out.exists() && !out.delete()) throw new IllegalStateException("cannot replace");
+                if (!tmp.renameTo(out)) throw new IllegalStateException("cannot rename");
+                // Only this app, and only a newer version. The installer itself refuses a different signature.
+                PackageInfo got = getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+                PackageInfo mine = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (got == null || !getPackageName().equals(got.packageName)) error = "הקובץ שהורד אינו עדכון של האפליקציה";
+                else if (versionOf(got) <= versionOf(mine)) error = "האפליקציה כבר בגרסה העדכנית";
+            } catch (Exception e) {
+                error = "הורדת העדכון נכשלה. בדקו ש-Tailscale מחובר ונסו שוב";
+            }
+            final String err = error;
+            final File apk = out;
+            runOnUiThread(() -> {
+                updating = false;
+                if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                else install(apk);
+            });
+        }).start();
+    }
+
+    private void install(File apk) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = apk;
+            Toast.makeText(this, "פעם ראשונה בלבד: מפעילים \"אפשר מהמקור הזה\" וחוזרים", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, "לא נפתח מסך ההרשאה", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        pendingInstall = null;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(PhotoProvider.uriFor(getPackageName() + ".photos", apk), PhotoProvider.APK_MIME)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "לא נפתח מסך ההתקנה", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingInstall != null && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) install(pendingInstall);
     }
 
     private boolean hasCamera() {

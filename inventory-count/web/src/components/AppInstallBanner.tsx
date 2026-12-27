@@ -47,6 +47,8 @@ export function AppInstallBanner() {
 
   if (inAppVersion !== null) {
     if (!newer(v.versionName, inAppVersion)) return null;
+    // From 1.2 the app downloads the update itself and opens the installer.
+    const selfInstall = !newer('1.2', inAppVersion);
     return (
       <Alert
         severity="warning"
@@ -58,7 +60,9 @@ export function AppInstallBanner() {
         }
       >
         <AlertTitle>יש גרסה חדשה של האפליקציה ({v.versionName})</AlertTitle>
-        לוחצים "עדכון". כשההורדה מסתיימת, פותחים אותה מההתראות למעלה ולוחצים "עדכן". הספירות לא נפגעות.
+        {selfInstall
+          ? 'לוחצים "עדכון", ואחרי כמה שניות לוחצים "עדכן" במסך שנפתח. הספירות לא נפגעות.'
+          : 'לוחצים "עדכון". כשההורדה מסתיימת, פותחים אותה מההתראות למעלה (או מ"הקבצים שלי" ← הורדות) ולוחצים "עדכן". הספירות לא נפגעות.'}
       </Alert>
     );
   }
