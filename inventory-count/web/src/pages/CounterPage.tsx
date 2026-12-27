@@ -233,8 +233,16 @@ function CountWorkspace({
   });
 
   const focusScan = () => window.setTimeout(() => scanRef.current?.focus(), 30);
-  // The top bar's back arrow first closes an open item card or clears the search (27.12).
-  useBackHandler(panel.kind !== 'idle' || query !== '' || notFound !== null, () => {
+  // The top bar's back arrow first closes an open item card or clears the search, and brings the page back to the
+  // scan box after "my actions" / "finished" scrolled it down (27.12).
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 300);
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
+  useBackHandler(panel.kind !== 'idle' || query !== '' || notFound !== null || scrolled, () => {
     setPanel({ kind: 'idle' });
     setQuery('');
     setNotFound(null);
