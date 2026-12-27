@@ -46,9 +46,14 @@ export function TeamTab({ data }: { data: RoundData }) {
     onSuccess: invalidate,
   });
 
+  const helpers = useMutation({
+    mutationFn: (v: { userId: number; helpers: string }) => api.patch(`/api/rounds/${id}/assignments/${v.userId}/helpers`, { helpers: v.helpers }),
+    onSuccess: invalidate,
+  });
+
   const active = (users.data ?? []).filter((u) => u.active);
   const zoneOf = (userId: number) => data.assignments.find((a) => a.userId === userId)?.zoneId ?? '';
-  const err = addZone.error ?? assign.error;
+  const err = addZone.error ?? assign.error ?? helpers.error;
 
   return (
     <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1fr) minmax(0,1.3fr)' }, alignItems: 'start' }}>
@@ -106,7 +111,11 @@ export function TeamTab({ data }: { data: RoundData }) {
           </Button>
         }
       >
-        {err && <Alert severity="error" sx={{ m: 2 }}>{err instanceof ApiError ? err.message : 'הפעולה נכשלה'}</Alert>}
+        {err && (
+          <Alert severity="error" sx={{ m: 2 }}>
+            {err instanceof ApiError ? err.message : 'הפעולה נכשלה'}
+          </Alert>
+        )}
         {data.zones.length === 0 ? (
           <Typography variant="body2" sx={{ p: 2 }}>
             קודם מגדירים אזורים, ואז משבצים אליהם סופרים.
@@ -119,6 +128,7 @@ export function TeamTab({ data }: { data: RoundData }) {
                   <TableCell>משתמש</TableCell>
                   <TableCell>תפקיד</TableCell>
                   <TableCell sx={{ width: 260 }}>אזור</TableCell>
+                  <TableCell sx={{ width: 220 }}>סופרים איתו על המכשיר</TableCell>
                   <TableCell>מצב</TableCell>
                 </TableRow>
               </TableHead>
@@ -149,8 +159,35 @@ export function TeamTab({ data }: { data: RoundData }) {
                       {(() => {
                         const a = data.assignments.find((x) => x.userId === u.id);
                         if (!a) return '—';
+                        return (
+                          <TextField
+                            key={`${a.userId}-${a.helpers ?? ''}`}
+                            size="small"
+                            fullWidth
+                            placeholder="למשל: אבי"
+                            defaultValue={a.helpers ?? ''}
+                            disabled={closed || helpers.isPending}
+                            inputProps={{ maxLength: 100, 'aria-label': `סופרים עם ${u.displayName}` }}
+                            onBlur={(e) => {
+                              if (e.target.value.trim() !== (a.helpers ?? '')) helpers.mutate({ userId: u.id, helpers: e.target.value });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                            }}
+                          />
+                        );
+                      })()}
+                    </TableCell>
+                    <TableCell>
+                      {(() => {
+                        const a = data.assignments.find((x) => x.userId === u.id);
+                        if (!a) return '—';
                         return a.finishedAt ? (
-                          <Chip size="small" label={`סיים · ${dateTime(a.finishedAt)}`} sx={{ bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }} />
+                          <Chip
+                            size="small"
+                            label={`סיים · ${dateTime(a.finishedAt)}`}
+                            sx={{ bgcolor: tokens.successTint, color: tokens.success, fontWeight: 600 }}
+                          />
                         ) : (
                           <Chip size="small" label="סופר" variant="outlined" />
                         );

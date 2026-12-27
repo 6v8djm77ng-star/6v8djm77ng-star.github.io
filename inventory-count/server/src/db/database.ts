@@ -256,6 +256,10 @@ const migrations: string[] = [
     PRIMARY KEY (consolidation_id, warehouse, item_code)
   );
   `,
+  // v11 (Izik 27.12): two people sharing one tablet count under one user. The manager writes who else counts with him.
+  `
+  ALTER TABLE assignments ADD COLUMN helpers TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

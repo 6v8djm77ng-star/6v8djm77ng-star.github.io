@@ -143,6 +143,8 @@ export interface Assignment {
   zoneName: string;
   warehouse: string;
   finishedAt: string | null;
+  /** Who else counts on this user's device. */
+  helpers?: string | null;
 }
 /** A company the user can switch to: a separate instance with its own data and SAP login. */
 export interface CompanyLink {

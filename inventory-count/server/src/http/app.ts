@@ -304,6 +304,11 @@ export async function buildApp(opts: {
     const body = z.object({ userId: z.number().int(), zoneId: z.number().int().nullable() }).parse(req.body);
     return { assignments: s.rounds.assign(u(req), roundId(req), body.userId, body.zoneId) };
   });
+  app.patch('/api/rounds/:id/assignments/:userId/helpers', manager, async (req) => {
+    const body = z.object({ helpers: z.string().max(100) }).parse(req.body);
+    const userId = Number((req.params as { userId: string }).userId);
+    return { assignments: s.rounds.setHelpers(u(req), roundId(req), userId, body.helpers) };
+  });
   app.get('/api/rounds/:id/freeze-check', manager, async (req) => s.rounds.freezeCheck(roundId(req)));
   app.get('/api/rounds/:id/sap-preview', manager, async (req) => s.rounds.sendPreview(roundId(req)));
   app.get('/api/rounds/:id/close-check', manager, async (req) => s.rounds.closeCheck(roundId(req)));

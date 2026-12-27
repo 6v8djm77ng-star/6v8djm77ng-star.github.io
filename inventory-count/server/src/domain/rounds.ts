@@ -72,6 +72,8 @@ export interface Assignment {
   zoneName: string;
   warehouse: string;
   finishedAt: string | null;
+  /** Who else counts on this user's device (free text, written by a manager). */
+  helpers: string | null;
 }
 
 const TRANSITIONS: Record<RoundStatus, RoundStatus[]> = {
@@ -210,13 +212,14 @@ export class RoundService {
       counters: (
         this.db
           .prepare(
-            `SELECT u.display_name n FROM users u WHERE u.id IN (
+            `SELECT u.display_name n, (SELECT helpers FROM assignments a WHERE a.round_id=? AND a.user_id=u.id) h
+             FROM users u WHERE u.id IN (
                SELECT user_id FROM assignments WHERE round_id=?
                UNION SELECT user_id FROM count_actions WHERE round_id=? AND status='saved')
              ORDER BY u.display_name`,
           )
-          .all(r.id, r.id) as { n: string }[]
-      ).map((x) => x.n),
+          .all(r.id, r.id, r.id) as { n: string; h: string | null }[]
+      ).map((x) => (x.h ? `${x.n} (+ ${x.h})` : x.n)),
     };
   }
 
@@ -355,7 +358,7 @@ export class RoundService {
     return this.db
       .prepare(
         `SELECT a.user_id AS userId, u.display_name AS displayName, z.id AS zoneId, z.name AS zoneName, z.warehouse,
-                a.finished_at AS finishedAt
+                a.finished_at AS finishedAt, a.helpers
          FROM assignments a JOIN users u ON u.id=a.user_id JOIN zones z ON z.id=a.zone_id
          WHERE a.round_id=? ORDER BY u.display_name`,
       )
@@ -380,6 +383,17 @@ export class RoundService {
         .run(roundId, userId, zoneId);
     }
     audit(this.db, actor.id, 'round.assign', 'round', roundId, { userId, zoneId });
+    return this.assignments(roundId);
+  }
+
+  /** Who else counts on this assigned user's device (Izik 27.12). Free text; empty clears it. Changes no count. */
+  setHelpers(actor: User, roundId: number, userId: number, helpers: string) {
+    const round = this.get(roundId);
+    if (round.status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור');
+    const text = helpers.trim().replace(/\s+/g, ' ') || null;
+    const info = this.db.prepare('UPDATE assignments SET helpers=? WHERE round_id=? AND user_id=?').run(text, roundId, userId);
+    if (!info.changes) throw new AppError('VALIDATION', 'המשתמש לא משובץ לסבב הזה');
+    audit(this.db, actor.id, 'round.helpers', 'round', roundId, { userId, helpers: text });
     return this.assignments(roundId);
   }
 
@@ -428,7 +442,7 @@ export class RoundService {
     return this.db
       .prepare(
         `SELECT r.id AS roundId, r.name AS roundName, r.status, z.id AS zoneId, z.name AS zoneName, z.warehouse,
-                a.finished_at AS finishedAt
+                a.finished_at AS finishedAt, a.helpers
          FROM assignments a JOIN rounds r ON r.id=a.round_id JOIN zones z ON z.id=a.zone_id
          WHERE a.user_id=? AND r.status <> 'closed' ORDER BY r.id DESC LIMIT 1`,
       )
