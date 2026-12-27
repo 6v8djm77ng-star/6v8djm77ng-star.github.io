@@ -35,7 +35,8 @@ import { useMe, useMeta, useOncePerPress } from '../hooks';
 type ListData = { consolidations: Consolidation[]; candidates: ConsolidationCandidate[] };
 
 /** Default name, as rounds are named: "ריכוז ספירות 27.12.2026". */
-const localDateName = () => `ריכוז ספירות ${new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jerusalem' }).format(new Date()).replace(/\//g, '.')}`;
+const localDateName = () =>
+  `ריכוז ספירות ${new Intl.DateTimeFormat('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jerusalem' }).format(new Date()).replace(/\//g, '.')}`;
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -101,7 +102,12 @@ export function ConsolidationsPage() {
                     onKeyDown={(e) => e.key === 'Enter' && navigate(`/consolidations/${c.id}`)}
                   >
                     <TableCell>{c.id}</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>{c.name}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>
+                      {c.name}
+                      <Box component="span" sx={{ display: { xs: 'block', md: 'none' }, fontWeight: 400, color: 'text.secondary', fontSize: 13 }}>
+                        {dateTime(c.createdAt)} · {c.createdBy}
+                      </Box>
+                    </TableCell>
                     <TableCell>{c.rounds.map((r) => `#${r.id}`).join(', ')}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
                       {dateTime(c.createdAt)} · {c.createdBy}
@@ -116,7 +122,12 @@ export function ConsolidationsPage() {
       </Paper>
 
       {q.data && (
-        <CreateDialog open={creating} candidates={q.data.candidates} onClose={() => setCreating(false)} onCreated={(id) => navigate(`/consolidations/${id}`)} />
+        <CreateDialog
+          open={creating}
+          candidates={q.data.candidates}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => navigate(`/consolidations/${id}`)}
+        />
       )}
     </Stack>
   );
@@ -165,7 +176,10 @@ function CreateDialog({
                   control={<Checkbox checked={picked.includes(c.id)} onChange={() => toggle(c.id)} />}
                   label={
                     <span>
-                      <b>#{c.id} {c.name}</b> · מחסנים {c.warehouses.join(', ')} · {num(c.lines)} פריטים שנספרו
+                      <b>
+                        #{c.id} {c.name}
+                      </b>{' '}
+                      · מחסנים {c.warehouses.join(', ')} · {num(c.lines)} פריטים שנספרו
                       {c.closedAt ? ` · נסגר ${dateTime(c.closedAt)}` : ''}
                     </span>
                   }
@@ -259,7 +273,13 @@ export function ConsolidationPage() {
         </Typography>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           {c.rounds.map((r) => (
-            <Chip key={r.id} component={RouterLink} to={`/rounds/${r.id}`} clickable label={`#${r.id} ${r.name} · מחסנים ${r.warehouses.join(', ')}`} />
+            <Chip
+              key={r.id}
+              component={RouterLink}
+              to={`/rounds/${r.id}`}
+              clickable
+              label={`#${r.id} ${r.name} · מחסנים ${r.warehouses.join(', ')}`}
+            />
           ))}
         </Stack>
       </Paper>
@@ -376,13 +396,15 @@ export function ConsolidationPage() {
           ) : (
             <>
               <Typography>
-                יישלח מסמך ספירה אחד עם <b>{num(totalLines)}</b> פריטים שנספרו. פריטים שלא נספרו לא נשלחים ולא מתאפסים. פריטים שזזו ב-SAP אחרי
-                הספירה לא נשלחים, ויופיעו כאן לטיפול ידני.
+                יישלח מסמך ספירה אחד עם <b>{num(totalLines)}</b> פריטים שנספרו. פריטים שלא נספרו לא נשלחים ולא מתאפסים. פריטים שזזו ב-SAP אחרי הספירה
+                לא נשלחים, ויופיעו כאן לטיפול ידני.
               </Typography>
               {pendingOverlaps > 0 && <Alert severity="warning">{num(pendingOverlaps)} פריטים עדיין לא אושרו. יש לאשר אותם לפני השליחה.</Alert>}
               {negative > 0 && <Alert severity="error">{num(negative)} פריטים עם כמות שלילית. יש לתקן אותם בסבב.</Alert>}
               {c.sapSendAttemptedAt && (
-                <Alert severity="warning">שליחה קודמת לא הסתיימה בבירור. בלחיצה, המערכת תבדוק קודם ב-SAP אם המסמך כבר נוצר, ולא תיצור מסמך שני.</Alert>
+                <Alert severity="warning">
+                  שליחה קודמת לא הסתיימה בבירור. בלחיצה, המערכת תבדוק קודם ב-SAP אם המסמך כבר נוצר, ולא תיצור מסמך שני.
+                </Alert>
               )}
               <FormControlLabel
                 control={<Checkbox checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />}
@@ -390,7 +412,11 @@ export function ConsolidationPage() {
               />
               {send.error && <Alert severity="error">{errText(send.error, 'ההעברה נכשלה')}</Alert>}
               <Box>
-                <Button variant="contained" onClick={() => once(send.mutate)} disabled={!confirm || send.isPending || pendingOverlaps > 0 || negative > 0}>
+                <Button
+                  variant="contained"
+                  onClick={() => once(send.mutate)}
+                  disabled={!confirm || send.isPending || pendingOverlaps > 0 || negative > 0}
+                >
                   {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
                 </Button>
               </Box>

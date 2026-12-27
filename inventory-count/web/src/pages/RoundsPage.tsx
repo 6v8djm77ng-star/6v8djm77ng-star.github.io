@@ -1,4 +1,20 @@
-import { Box, Button, Paper, Skeleton, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Divider,
+  Paper,
+  Skeleton,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
 import AddRounded from '@mui/icons-material/AddRounded';
 import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
@@ -10,6 +26,8 @@ import { dateTime } from '../format';
 
 export function RoundsPage() {
   const navigate = useNavigate();
+  // A phone shows every column too (Izik 27.12): as one card per round instead of a table with hidden columns.
+  const phone = useMediaQuery(useTheme().breakpoints.down('md'));
   const rounds = useQuery({ queryKey: ['rounds'], queryFn: () => api.get<{ rounds: Round[] }>('/api/rounds').then((r) => r.rounds) });
 
   return (
@@ -39,6 +57,12 @@ export function RoundsPage() {
               </Button>
             </Box>
           </EmptyState>
+        ) : phone ? (
+          <Stack divider={<Divider />}>
+            {rounds.data.map((r) => (
+              <RoundCard key={r.id} r={r} onOpen={() => navigate(`/rounds/${r.id}`)} />
+            ))}
+          </Stack>
         ) : (
           <Box sx={{ overflowX: 'auto' }}>
             <Table>
@@ -88,6 +112,48 @@ export function RoundsPage() {
         )}
       </Paper>
     </Stack>
+  );
+}
+
+function RoundCard({ r, onOpen }: { r: Round; onOpen: () => void }) {
+  const rows: [string, string][] = [
+    ['מחסנים', r.warehouses.join(', ')],
+    ['סופרים', r.counters?.length ? r.counters.join(', ') : '—'],
+    ['צילום מצב SAP', dateTime(r.snapshotAt)],
+    ['נפתח ע״י', r.createdBy],
+    ['מסמך SAP', r.sapDocNum ? `#${r.sapDocNum}` : '—'],
+  ];
+  return (
+    <Box>
+      <ButtonBase onClick={onOpen} sx={{ display: 'block', width: '100%', textAlign: 'start', p: 2 }} aria-label={`פתיחת סבב ${r.id} ${r.name}`}>
+        <Stack direction="row" alignItems="flex-start" spacing={1.5} sx={{ mb: 1 }}>
+          <Typography sx={{ fontWeight: 700, flex: 1, minWidth: 0 }}>
+            <Box component="span" sx={{ color: 'text.secondary', fontWeight: 500 }}>
+              #{r.id}{' '}
+            </Box>
+            {r.name}
+          </Typography>
+          <RoundStatusChip status={r.status} sapSentAt={r.sapSentAt} sapPostedAt={r.sapPostedAt} />
+        </Stack>
+        <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 1.5, rowGap: 0.5 }}>
+          {rows.map(([k, v]) => (
+            <Box key={k} sx={{ display: 'contents' }}>
+              <Typography component="dt" variant="body2" sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>
+                {k}
+              </Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 500, overflowWrap: 'anywhere' }}>
+                {v}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
+      </ButtonBase>
+      {r.status === 'closed' && (
+        <Box sx={{ px: 1, pb: 1 }}>
+          <ExportButton roundId={r.id} name={r.name} />
+        </Box>
+      )}
+    </Box>
   );
 }
 
