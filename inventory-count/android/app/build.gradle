@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+// Signing comes from keystore.properties next to this file (never committed). Without it the build is unsigned.
+def ksFile = rootProject.file('keystore.properties')
+def ks = new Properties()
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+
+android {
+    namespace 'il.co.oig.count'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'il.co.oig.count'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+        // The one server this app talks to. Changing it means a new APK.
+        buildConfigField 'String', 'HOST', '"server2025.tailbe99fc.ts.net"'
+        buildConfigField 'String', 'DEFAULT_URL', '"https://server2025.tailbe99fc.ts.net:18081/"'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (ks['storeFile']) {
+                storeFile rootProject.file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ks['storeFile']) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>אין חיבור</title>
+<style>
+  :root { --accent: #134E6F; --ink: #1B2733; --muted: #5B6B7A; --bg: #F4F6F8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: var(--bg); color: var(--ink); font-family: system-ui, "Segoe UI", Arial, sans-serif; }
+  main { width: min(440px, 92vw); background: #fff; border-radius: 16px; padding: 28px 24px;
+         box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(19,78,111,.08); }
+  h1 { font-size: 1.35rem; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: var(--muted); line-height: 1.55; }
+  ol { margin: 0 0 20px; padding-inline-start: 1.2em; line-height: 1.7; }
+  button { display: block; width: 100%; min-height: 52px; border: 0; border-radius: 12px; font-size: 1.05rem;
+           font-weight: 700; margin-top: 10px; cursor: pointer; }
+  .primary { background: var(--accent); color: #fff; }
+  .secondary { background: #E7EEF3; color: var(--accent); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>אין חיבור לשרת הספירה</h1>
+  <p id="why">כנראה Tailscale לא מחובר בטאבלט.</p>
+  <ol id="steps">
+    <li>פותחים את Tailscale.</li>
+    <li>מדליקים את המתג עד שכתוב <b>Connected</b>.</li>
+    <li>חוזרים לכאן ולוחצים "נסה שוב".</li>
+  </ol>
+  <button class="primary" onclick="OIGApp.retry()">נסה שוב</button>
+  <button class="secondary" id="ts" onclick="OIGApp.openTailscale()">פתח את Tailscale</button>
+</main>
+<script>
+  if (new URLSearchParams(location.search).get('ts') === '0') {
+    document.getElementById('why').textContent = 'Tailscale לא מותקן בטאבלט, ובלעדיו אין גישה לשרת.';
+    document.getElementById('steps').classList.add('hidden');
+    document.getElementById('ts').textContent = 'התקן את Tailscale';
+  }
+</script>
+</body>
+</html>
