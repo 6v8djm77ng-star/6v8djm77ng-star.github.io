@@ -7,11 +7,14 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.View;
 import android.view.WindowInsets;
@@ -44,6 +47,8 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA_FOR_PAGE = 1;
     private static final int REQ_CAMERA_FOR_PHOTO = 2;
     private static final int REQ_FILE = 10;
+    /** When Tailscale is up but this device has no access, the server never answers and the page would stay white. */
+    private static final long LOAD_TIMEOUT_MS = 15000;
 
     private WebView web;
     private SharedPreferences prefs;
@@ -51,6 +56,11 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private WebChromeClient.FileChooserParams pendingChooser;
     private Uri photoUri;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable loadTimeout = () -> {
+        web.stopLoading();
+        showOffline();
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -115,6 +125,11 @@ public class MainActivity extends Activity {
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
+    }
+
+    private void showOffline() {
+        ui.removeCallbacks(loadTimeout);
+        web.loadUrl(OFFLINE_PAGE + "?ts=" + (tailscaleInstalled() ? "1" : "0"));
     }
 
     private void openExternal(Uri u) {
@@ -237,6 +252,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(loadTimeout);
         if (fileCallback != null) fileCallback.onReceiveValue(null);
         web.destroy();
         super.onDestroy();
@@ -252,7 +268,19 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageStarted(WebView v, String url, Bitmap favicon) {
+            ui.removeCallbacks(loadTimeout);
+            if (isOurs(Uri.parse(url))) ui.postDelayed(loadTimeout, LOAD_TIMEOUT_MS);
+        }
+
+        @Override
+        public void onPageCommitVisible(WebView v, String url) {
+            ui.removeCallbacks(loadTimeout);
+        }
+
+        @Override
         public void onPageFinished(WebView v, String url) {
+            ui.removeCallbacks(loadTimeout);
             Uri u = Uri.parse(url);
             if (isOurs(u)) {
                 String origin = u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/";
@@ -263,7 +291,7 @@ public class MainActivity extends Activity {
         @Override
         public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
             if (!r.isForMainFrame() || !isOurs(r.getUrl())) return;
-            v.loadUrl(OFFLINE_PAGE + "?ts=" + (tailscaleInstalled() ? "1" : "0"));
+            showOffline();
         }
     }
 
