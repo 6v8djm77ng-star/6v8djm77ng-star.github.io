@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useBackHandler } from '../components/BackButton';
 import {
   Alert,
   Box,
@@ -116,7 +117,9 @@ export function CounterPage({ user }: { user: User }) {
   const warehouses = managerRound.data?.round.warehouses;
   const mine = managerRoundId === null ? assignment.data?.assignment : null;
   return (
-    <Stack spacing={2}>
+    // 27.12 (tablet): the fixed phone bar covered the "finished" panel, which comes after the workspace.
+    // The room for the bar is kept at the very end of the page.
+    <Stack spacing={2} sx={{ pb: { xs: 'calc(80px + env(safe-area-inset-bottom))', md: 0 } }}>
       {mine?.finishedAt && <FinishPanel roundId={mine.roundId} finishedAt={mine.finishedAt} />}
       <CountWorkspace
         key={`${ctx.roundId}-${ctx.warehouse}`}
@@ -230,6 +233,13 @@ function CountWorkspace({
   });
 
   const focusScan = () => window.setTimeout(() => scanRef.current?.focus(), 30);
+  // The top bar's back arrow first closes an open item card or clears the search (27.12).
+  useBackHandler(panel.kind !== 'idle' || query !== '' || notFound !== null, () => {
+    setPanel({ kind: 'idle' });
+    setQuery('');
+    setNotFound(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
   useEffect(() => {
     focusScan();
   }, []);
@@ -545,7 +555,6 @@ function PhoneBar({ onCamera, showFinish }: { onCamera?: () => void; showFinish:
   const btn = { flex: 1, flexDirection: 'column', gap: 0.25, py: 1, minHeight: 56, borderRadius: 0, fontSize: '0.8rem' } as const;
   return (
     <>
-      <Box sx={{ display: { xs: 'block', md: 'none' }, height: 72 }} />
       <Paper
         elevation={8}
         component="nav"
