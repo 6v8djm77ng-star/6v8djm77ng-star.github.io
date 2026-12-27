@@ -33,11 +33,9 @@
         </activity>
         <!-- Hands the camera app a file to write the scan photo into. -->
         <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
+            android:name=".PhotoProvider"
+            android:authorities="${applicationId}.photos"
             android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
-        </provider>
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

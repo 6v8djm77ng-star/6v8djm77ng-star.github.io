@@ -30,8 +30,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import androidx.core.content.FileProvider;
-
 import java.io.File;
 
 /**
@@ -166,10 +164,10 @@ public class MainActivity extends Activity {
                 return;
             }
             try {
-                File dir = new File(getCacheDir(), "photos");
+                File dir = new File(getCacheDir(), PhotoProvider.DIR);
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IllegalStateException("no cache dir");
                 File f = new File(dir, "scan-" + System.currentTimeMillis() + ".jpg");
-                photoUri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+                photoUri = PhotoProvider.uriFor(getPackageName() + ".photos", f);
                 Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
                         .putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
                         .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
