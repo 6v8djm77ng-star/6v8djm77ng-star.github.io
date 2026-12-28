@@ -208,12 +208,16 @@ export async function buildApp(opts: {
   app.get('/api/rounds/:id/lookup', anyUser, async (req) => {
     const q = z.object({ code: z.string().max(64), warehouse: z.string().optional() }).parse(req.query);
     const ctx = s.counting.context(u(req), roundId(req), q.warehouse);
-    return { item: s.counting.lookup(ctx, q.code) };
+    let item = s.counting.lookup(ctx, q.code);
+    if (!item && q.code.trim().length >= 3 && (await s.rounds.addNewItems(ctx.roundId))) item = s.counting.lookup(ctx, q.code);
+    return { item };
   });
   app.get('/api/rounds/:id/search', anyUser, async (req) => {
     const q = z.object({ q: z.string().max(100).default(''), warehouse: z.string().optional() }).parse(req.query);
     const ctx = s.counting.context(u(req), roundId(req), q.warehouse);
-    return { items: s.counting.search(ctx, q.q) };
+    let items = s.counting.search(ctx, q.q);
+    if (!items.length && q.q.trim().length >= 3 && (await s.rounds.addNewItems(ctx.roundId))) items = s.counting.search(ctx, q.q);
+    return { items };
   });
   app.post('/api/rounds/:id/counts', anyUser, async (req) => {
     const body = z

@@ -113,6 +113,9 @@ const ROUND_SELECT = `SELECT r.*, u.display_name AS created_by_name, us.display_
 
 const BUSY_MSG = 'פעולה אחרת על הסבב הזה עדיין בביצוע (למשל שליחה ל-SAP). נסו שוב בעוד רגע.';
 
+const NEW_ITEMS_EVERY_MS = 30_000;
+const NEW_ITEMS_WAIT_MS = 8_000;
+
 export class RoundService {
   /** Rounds with a slow action in progress (close, SAP send/post, status change). One Node process per instance. */
   private busy = new Set<number>();
@@ -275,6 +278,63 @@ export class RoundService {
       return id;
     })();
     return this.get(roundId);
+  }
+
+  private newItemsAt = new Map<number, number>();
+  private newItemsRun = new Map<number, Promise<number>>();
+
+  /**
+   * Yinon 28.12: the round's item list is frozen when it opens, so an item opened in SAP later could not be counted.
+   * Called when a search finds nothing: reads SAP again (READ-ONLY) and adds only what the round does not have yet.
+   * Existing items keep their snapshot quantity. Runs at most once in NEW_ITEMS_EVERY_MS per round; a search never
+   * waits more than NEW_ITEMS_WAIT_MS and never fails because of it. Returns the number of items/barcodes added.
+   */
+  async addNewItems(roundId: number, now = Date.now()): Promise<number> {
+    if (this.get(roundId).status !== 'open') return 0;
+    let run = this.newItemsRun.get(roundId);
+    if (!run) {
+      if (now - (this.newItemsAt.get(roundId) ?? 0) < NEW_ITEMS_EVERY_MS) return 0;
+      this.newItemsAt.set(roundId, now);
+      run = this.readNewItems(roundId)
+        .catch((e) => {
+          console.warn('[sap] new items not read:', e instanceof Error ? e.message : e);
+          return 0;
+        })
+        .finally(() => this.newItemsRun.delete(roundId));
+      this.newItemsRun.set(roundId, run);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<number>((r) => (timer = setTimeout(() => r(0), NEW_ITEMS_WAIT_MS)));
+    return Promise.race([run, limit]).finally(() => clearTimeout(timer));
+  }
+
+  private async readNewItems(roundId: number) {
+    const snapshot = await this.sap.loadSnapshot(this.get(roundId).warehouses);
+    return this.db.transaction(() => {
+      // the round may have been closed or deleted while SAP was read
+      const r = this.db.prepare('SELECT status FROM rounds WHERE id=?').get(roundId) as { status: string } | undefined;
+      if (r?.status !== 'open') return 0;
+      const insS = this.db.prepare(
+        'INSERT OR IGNORE INTO snapshot_items (round_id, warehouse, item_code, item_name, barcodes, sap_qty) VALUES (?,?,?,?,?,?)',
+      );
+      const insB = this.db.prepare('INSERT OR IGNORE INTO barcodes (round_id, barcode, item_code) VALUES (?,?,?)');
+      const insSer = this.db.prepare(
+        'INSERT OR IGNORE INTO snapshot_serials (round_id, warehouse, item_code, serial, mnf_serial) VALUES (?,?,?,?,?)',
+      );
+      const added: string[] = [];
+      let barcodes = 0;
+      for (const x of snapshot.rows) {
+        const isNew = insS.run(roundId, x.warehouse, x.itemCode, x.itemName, x.barcodes.join(' '), x.onHand).changes > 0;
+        for (const b of x.barcodes) barcodes += insB.run(roundId, b, x.itemCode).changes;
+        if (!isNew) continue;
+        added.push(`${x.warehouse}/${x.itemCode}`);
+        x.serials?.forEach((n) => insSer.run(roundId, x.warehouse, x.itemCode, n.serial, n.mnfSerial ?? null));
+      }
+      if (added.length || barcodes) {
+        audit(this.db, null, 'round.new_items', 'round', roundId, { count: added.length, items: added.slice(0, 50), barcodes });
+      }
+      return added.length + barcodes;
+    })();
   }
 
   /**
