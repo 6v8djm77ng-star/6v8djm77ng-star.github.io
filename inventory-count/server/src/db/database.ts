@@ -260,6 +260,13 @@ const migrations: string[] = [
   `
   ALTER TABLE assignments ADD COLUMN helpers TEXT;
   `,
+  // v12 (Maly 28.12): an exception item reported by mistake (e.g. OIG's appliance in a Uniko round) is cancelled by a
+  // manager. It leaves the screens and the reports; the row stays, with who cancelled it and why.
+  `
+  ALTER TABLE exception_items ADD COLUMN cancelled_at TEXT;
+  ALTER TABLE exception_items ADD COLUMN cancelled_by INTEGER REFERENCES users(id);
+  ALTER TABLE exception_items ADD COLUMN cancel_reason TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

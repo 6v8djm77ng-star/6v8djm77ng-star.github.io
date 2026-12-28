@@ -152,7 +152,7 @@ export class ReviewService {
     const counted = byWh.reduce((s, w) => s + w.counted, 0);
     const exceptionsPending = (
       this.db
-        .prepare("SELECT COUNT(*) n FROM exception_items WHERE round_id=? AND review_status='pending'")
+        .prepare("SELECT COUNT(*) n FROM exception_items WHERE round_id=? AND review_status='pending' AND cancelled_at IS NULL")
         .get(roundId) as { n: number }
     ).n;
     const byUser = this.db
@@ -398,7 +398,7 @@ export class ReviewService {
                 EXISTS (SELECT 1 FROM exception_photos p WHERE p.exception_id=e.id) AS hasPhoto
          FROM exception_items e JOIN users u ON u.id=e.user_id LEFT JOIN zones z ON z.id=e.zone_id
          LEFT JOIN users ru ON ru.id=e.reviewed_by
-         WHERE e.round_id=? ORDER BY e.review_status DESC, e.created_at DESC`,
+         WHERE e.round_id=? AND e.cancelled_at IS NULL ORDER BY e.review_status DESC, e.created_at DESC`,
       )
       .all(roundId);
   }
@@ -419,11 +419,26 @@ export class ReviewService {
     const info = this.db
       .prepare(
         `UPDATE exception_items SET review_status='resolved', review_note=?, reviewed_by=?,
-           reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND round_id=?`,
+           reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND round_id=? AND cancelled_at IS NULL`,
       )
       .run(note.trim(), actor.id, id, roundId);
     if (!info.changes) throw new AppError('NOT_FOUND', 'הפריט החריג לא נמצא');
     audit(this.db, actor.id, 'exception.resolve', 'exception', id, { note });
+    return { ok: true };
+  }
+
+  /** Takes a wrongly reported exception item out of the round's screens and reports. Nothing is sent to SAP. */
+  cancelException(actor: User | null, roundId: number, id: string, reason: string) {
+    if (!reason.trim()) throw new AppError('VALIDATION', 'יש לכתוב למה הדיווח מבוטל');
+    if (this.rounds.get(roundId).status === 'closed') throw new AppError('ROUND_NOT_ACTIVE', 'הסבב סגור');
+    const info = this.db
+      .prepare(
+        `UPDATE exception_items SET cancelled_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), cancelled_by=?, cancel_reason=?
+         WHERE id=? AND round_id=? AND cancelled_at IS NULL`,
+      )
+      .run(actor?.id ?? null, reason.trim(), id, roundId);
+    if (!info.changes) throw new AppError('NOT_FOUND', 'הפריט החריג לא נמצא או שכבר בוטל');
+    audit(this.db, actor?.id ?? null, 'exception.cancel', 'exception', id, { roundId, reason: reason.trim() });
     return { ok: true };
   }
 

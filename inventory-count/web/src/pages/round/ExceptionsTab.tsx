@@ -61,6 +61,16 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
       void qc.invalidateQueries({ queryKey: ['dashboard', roundId] });
     },
   });
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const cancel = useMutation({
+    mutationFn: () => api.post(`/api/rounds/${roundId}/exceptions/${item.id}/cancel`, { reason }),
+    onSuccess: () => {
+      setCancelOpen(false);
+      void qc.invalidateQueries({ queryKey: ['exceptions', roundId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', roundId] });
+    },
+  });
   const meta = useMeta();
   const [confirm, setConfirm] = useState(false);
   // WRITE to SAP: item master only, copied from TEST. Manager action behind an explicit confirmation.
@@ -137,6 +147,11 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
               <b>ממצא:</b> {item.reviewNote} <Typography component="span" variant="body2">({item.reviewedBy})</Typography>
             </Typography>
           )}
+          {!pending && !closed && (
+            <Button size="small" color="error" sx={{ mt: 1 }} onClick={() => setCancelOpen(true)}>
+              ביטול הדיווח
+            </Button>
+          )}
         </Box>
         {pending && !closed && (
           <Stack spacing={1} sx={{ width: { md: 340 } }}>
@@ -145,9 +160,33 @@ function ExceptionCard({ roundId, item, closed }: { roundId: number; item: Excep
             <Button variant="contained" onClick={() => resolve.mutate()} disabled={!note.trim() || resolve.isPending}>
               סימון כנבדק
             </Button>
+            <Button color="error" onClick={() => setCancelOpen(true)}>
+              ביטול הדיווח
+            </Button>
           </Stack>
         )}
       </Stack>
+      <Dialog open={cancelOpen} onClose={() => !cancel.isPending && setCancelOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>ביטול דיווח על פריט חריג</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Typography>
+              <b>{item.description}</b>
+              {item.serial ? <> · מס״ד <span dir="ltr">{item.serial}</span></> : null} יוסר מהרשימה ומהדוחות של הסבב. שום דבר לא נשלח ל-SAP.
+            </Typography>
+            <TextField autoFocus label="סיבת הביטול" placeholder="למשל: שייך לחברה אחרת" value={reason} onChange={(e) => setReason(e.target.value)} />
+            {cancel.error && <Alert severity="error">{cancel.error instanceof ApiError ? cancel.error.message : 'הביטול נכשל'}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelOpen(false)} disabled={cancel.isPending}>
+            חזרה
+          </Button>
+          <Button variant="contained" color="error" onClick={() => cancel.mutate()} disabled={!reason.trim() || cancel.isPending}>
+            ביטול הדיווח
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={confirm} onClose={() => !createItem.isPending && setConfirm(false)} maxWidth="xs" fullWidth>
         <DialogTitle>יצירת פריט ב-SAP{meta?.companyName ? ` – ${meta.companyName}` : ''}</DialogTitle>
         <DialogContent>

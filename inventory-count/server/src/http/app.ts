@@ -415,6 +415,10 @@ export async function buildApp(opts: {
     const body = z.object({ note: z.string().min(1).max(500) }).parse(req.body);
     return s.review.resolveException(u(req), roundId(req), (req.params as { exId: string }).exId, body.note);
   });
+  app.post('/api/rounds/:id/exceptions/:exId/cancel', manager, async (req) => {
+    const body = z.object({ reason: z.string().min(1).max(500) }).parse(req.body);
+    return s.review.cancelException(u(req), roundId(req), (req.params as { exId: string }).exId, body.reason);
+  });
   app.get('/api/rounds/:id/report-data/:type', manager, async (req) => {
     return s.reports.table(roundId(req), (req.params as { type: string }).type as ReportType);
   });

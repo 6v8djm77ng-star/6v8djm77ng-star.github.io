@@ -604,7 +604,7 @@ export class CountingService {
     if (serial) {
       if (qty !== 1) throw new AppError('VALIDATION', 'פריט עם מס״ד נספר כיחידה אחת');
       const dup = this.db
-        .prepare('SELECT 1 FROM exception_items WHERE round_id=? AND serial=? COLLATE NOCASE')
+        .prepare('SELECT 1 FROM exception_items WHERE round_id=? AND serial=? COLLATE NOCASE AND cancelled_at IS NULL')
         .get(roundId, serial);
       if (dup) throw new AppError('CONFLICT', `המס״ד ${serial} כבר דווח כפריט חריג בסבב הזה`);
       // A serial that SAP knows in any warehouse of the round is counted on its item, never as an exception

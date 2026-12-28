@@ -1,0 +1,31 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { openDatabase } from '../src/db/database.js';
+import { buildApp, createServices } from '../src/http/app.js';
+import { MockSapGateway } from '../src/sap/mock.js';
+
+it('a manager cancels a wrongly reported exception item: out of the list, the count and the reports; may be reported again', async () => {
+  const db = openDatabase(':memory:');
+  const services = createServices(db, new MockSapGateway(), { warehouses: [{ code: '151', name: 'x' }] });
+  await services.users.ensureBootstrapAdmin('admin', '9999');
+  const app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
+  const l = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'admin', pin: '9999' } });
+  const cookie = String(l.headers['set-cookie']).split(';')[0]!;
+  const call = (method: 'GET' | 'POST', url: string, payload?: object) => app.inject({ method, url, payload, headers: { cookie } });
+  const id = (await call('POST', '/api/rounds', { name: 'r', warehouses: ['151'], zones: [] })).json().round.id;
+  const base = `/api/rounds/${id}/exceptions`;
+  const report = (serial: string) => call('POST', base, { id: randomUUID(), warehouse: '151', description: 'oven', qty: 1, serial });
+  expect((await report('M3663')).statusCode).toBe(200);
+  expect((await report('T4691')).statusCode).toBe(200);
+  const list = async () => (await call('GET', base)).json().exceptions as { id: string; serial: string }[];
+  const ex = (await list()).find((e) => e.serial === 'M3663')!;
+  expect((await call('POST', `${base}/${ex.id}/cancel`, { reason: ' ' })).statusCode).toBe(400);
+  expect((await call('POST', `${base}/${ex.id}/cancel`, { reason: 'belongs to OIG' })).statusCode).toBe(200);
+  expect((await call('POST', `${base}/${ex.id}/cancel`, { reason: 'again' })).statusCode).toBe(404);
+  expect((await list()).map((e) => e.serial)).toEqual(['T4691']);
+  const rep = JSON.stringify((await call('GET', `/api/rounds/${id}/report-data/exceptions`)).json());
+  expect(rep).toContain('T4691');
+  expect(rep).not.toContain('M3663');
+  expect(db.prepare('SELECT cancel_reason r FROM exception_items WHERE id=?').get(ex.id)).toEqual({ r: 'belongs to OIG' });
+  expect((await report('M3663')).statusCode).toBe(200);
+});
