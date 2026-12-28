@@ -62,6 +62,7 @@ export function UsersPage({ me }: { me: User }) {
   // Izik 19.12: only his admin user and Moti manage users. The SAP-authorised user's PIN is changed only by her
   // (own PIN screen) or on the server; another user admin's PIN is not changed from here either.
   const admin = me.canManageUsers;
+  const canAdd = admin || !!me.canAddCounters;
   const locked = (u: User) => !admin || u.id === me.id || u.canPostSap || (u.canManageUsers && u.id !== me.id);
 
   return (
@@ -70,10 +71,10 @@ export function UsersPage({ me }: { me: User }) {
       {flash && <Alert severity="success" onClose={() => setFlash(null)}>{flash}</Alert>}
       {err && <Alert severity="error">{err instanceof ApiError ? err.message : 'הפעולה נכשלה'}</Alert>}
 
-      {!admin && <Alert severity="info">רק איציק ומוטי מוסיפים משתמשים ומשנים קודים. את הקוד שלך מחליפים בלחיצה על השם שלך למעלה.</Alert>}
-      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: admin ? '360px minmax(0,1fr)' : '1fr' }, alignItems: 'start' }}>
-        {admin && (
-        <Section title="משתמש חדש">
+      {!admin && <Alert severity="info">{canAdd ? 'אפשר להוסיף כאן סופרים. רק איציק ומוטי מוסיפים מנהלים ומשנים קודים.' : 'רק איציק ומוטי מוסיפים משתמשים ומשנים קודים.'} את הקוד שלך מחליפים בלחיצה על השם שלך למעלה.</Alert>}
+      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: canAdd ? '360px minmax(0,1fr)' : '1fr' }, alignItems: 'start' }}>
+        {canAdd && (
+        <Section title={admin ? 'משתמש חדש' : 'סופר חדש'}>
           <Stack component="form" spacing={2} sx={{ p: 2 }} onSubmit={submit}>
             <TextField label="שם לתצוגה" required value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />
             <TextField
@@ -84,7 +85,7 @@ export function UsersPage({ me }: { me: User }) {
               inputProps={{ dir: 'ltr', autoCapitalize: 'none' }}
               helperText="לדוגמה: yossi"
             />
-            <TextField select label="תפקיד" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
+            <TextField select label="תפקיד" value={form.role} disabled={!admin} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
               <MenuItem value="counter">סופר</MenuItem>
               <MenuItem value="manager">מנהל</MenuItem>
             </TextField>

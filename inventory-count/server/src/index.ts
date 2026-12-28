@@ -42,6 +42,7 @@ const services = createServices(db, sap, {
   allowItemCreate: false,
   sapPosters: cfg.SAP_POSTERS,
   userAdmins: cfg.USER_ADMINS,
+  counterCreators: cfg.COUNTER_CREATORS,
   allowPosting: cfg.SAP_ALLOW_POSTING,
 });
 

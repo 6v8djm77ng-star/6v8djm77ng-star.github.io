@@ -58,6 +58,8 @@ export interface User {
   canPostSap: boolean;
   /** May add users and change PINs (USER_ADMINS: Izik's admin user and Moti). */
   canManageUsers: boolean;
+  /** May add counters only (COUNTER_CREATORS), or any user when canManageUsers. */
+  canAddCounters?: boolean;
 }
 export type RoundStatus = 'open' | 'paused' | 'review' | 'closed';
 export interface Round {

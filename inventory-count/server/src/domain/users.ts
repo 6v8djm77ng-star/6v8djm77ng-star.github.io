@@ -14,6 +14,8 @@ export interface User {
   canPostSap: boolean;
   /** May add users and change their PINs and roles (Izik 19.12: only Izik's admin user and Moti; USER_ADMINS). */
   canManageUsers: boolean;
+  /** May add counters (user admins, and COUNTER_CREATORS who may do nothing else with users). */
+  canAddCounters: boolean;
 }
 
 const SESSION_HOURS = 14;
@@ -36,7 +38,7 @@ interface Row {
   active: number;
   pin_hash: string;
 }
-const userMapper = (posters: Set<string>, admins: Set<string>) => (r: Row): User => ({
+const userMapper = (posters: Set<string>, admins: Set<string>, creators: Set<string>) => (r: Row): User => ({
   id: r.id,
   username: r.username,
   displayName: r.display_name,
@@ -44,6 +46,7 @@ const userMapper = (posters: Set<string>, admins: Set<string>) => (r: Row): User
   active: !!r.active,
   canPostSap: r.role === 'manager' && posters.has(r.username.toLowerCase()),
   canManageUsers: r.role === 'manager' && admins.has(r.username.toLowerCase()),
+  canAddCounters: r.role === 'manager' && (admins.has(r.username.toLowerCase()) || creators.has(r.username.toLowerCase())),
 });
 
 export class UserService {
@@ -52,6 +55,7 @@ export class UserService {
   private toUser: (r: Row) => User;
   private posters: Set<string>;
   private admins: Set<string>;
+  private creators: Set<string>;
   private userFails = new Map<string, { count: number; since: number }>();
   private selfPinFails = new Map<number, number>();
   private dummyHash: Promise<string> | null = null;
@@ -59,10 +63,12 @@ export class UserService {
     private db: Db,
     sapPosters: string[] = [],
     userAdmins: string[] = ['admin', 'moti'],
+    counterCreators: string[] = [],
   ) {
     this.posters = new Set(sapPosters.map((s) => s.toLowerCase()));
     this.admins = new Set(userAdmins.map((s) => s.toLowerCase()));
-    this.toUser = userMapper(this.posters, this.admins);
+    this.creators = new Set(counterCreators.map((s) => s.toLowerCase()));
+    this.toUser = userMapper(this.posters, this.admins, this.creators);
   }
 
   /** null actor = the server itself (bootstrap, server tools): trusted, no app-level permission check */
@@ -91,9 +97,13 @@ export class UserService {
   }
 
   async create(actor: User | null, input: { username: string; displayName: string; role: Role; pin: string }) {
-    this.assertUserAdmin(actor);
-    validatePin(input.pin, !!actor && input.role === 'manager');
     const username = input.username.trim();
+    if (!(actor?.canAddCounters && input.role === 'counter')) this.assertUserAdmin(actor);
+    // These names carry rights once the user is a manager, so only a user admin opens them.
+    if (actor && !actor.canManageUsers && (this.admins.has(username.toLowerCase()) || this.creators.has(username.toLowerCase()))) {
+      throw new AppError('FORBIDDEN', 'את שם המשתמש הזה פותח רק מנהל המשתמשים (איציק או מוטי)');
+    }
+    validatePin(input.pin, !!actor && input.role === 'manager');
     // The SAP poster's account is opened on the server only, so no one can open "maly" for himself (review 19.12).
     if (actor && this.posters.has(username.toLowerCase())) {
       throw new AppError('FORBIDDEN', 'משתמש שמורשה לעדכן את SAP נפתח רק בשרת, לא מהמסך');

@@ -55,6 +55,11 @@ const schema = z.object({
     .string()
     .default('admin,moti')
     .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // Managers who may also add COUNTERS only: no managers, no PIN/role/status changes. Izik 28.12: Shay. Empty = nobody.
+  COUNTER_CREATORS: z
+    .string()
+    .default('shay')
+    .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
   // WRITE that changes stock: Inventory Posting from the counting document. OFF unless explicitly 'true'.
   SAP_ALLOW_POSTING: bool,
   // E-mail notifications (Microsoft 365 direct send: the domain's MX host, port 25, internal recipients). Empty = off.
