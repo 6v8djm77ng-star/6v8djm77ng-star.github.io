@@ -215,3 +215,41 @@ describe('deleting a round from the app', () => {
     expect((await admin('POST', `/api/rounds/${a}/delete`, { confirmText: 'נשלח' })).status).toBe(409);
   });
 });
+
+describe('the full consolidated list (Shay 29.12)', () => {
+  it('shows what each round counted, the total against SAP, items nobody counted, and exports to Excel', async () => {
+    const { a, b } = await twoClosedRounds();
+    const id = (await admin('POST', '/api/consolidations', { name: 'צבר', roundIds: [a, b] })).body.consolidation.id as number;
+    const r = await admin('GET', `/api/consolidations/${id}/items`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    type Item = { itemCode: string; qty: number | null; sapQty: number; diff: number | null; contributions: { roundId: number; qty: number }[] };
+    const items = r.body.items as Item[];
+    const by = (code: string) => items.find((i) => i.itemCode === code)!;
+    const sapQty = (code: string) =>
+      (db.prepare("SELECT sap_qty q FROM snapshot_items WHERE round_id=? AND warehouse='151' AND item_code=?").get(b, code) as { q: number }).q;
+    expect(by('1111').contributions.map((c) => [c.roundId, c.qty])).toEqual([
+      [a, 20],
+      [b, 15],
+    ]);
+    expect(by('1111')).toMatchObject({ qty: 35, sapQty: sapQty('1111'), diff: 35 - sapQty('1111') });
+    expect(by('2222')).toMatchObject({ qty: 1, diff: 1 - sapQty('2222') });
+    const inSap = (
+      db
+        .prepare("SELECT COUNT(*) n FROM snapshot_items WHERE round_id=? AND warehouse='151' AND sap_qty<>0 AND item_code NOT IN ('1111','2222')")
+        .get(b) as { n: number }
+    ).n;
+    const missing = items.filter((i) => i.qty === null);
+    expect(missing.length).toBe(inSap);
+    expect(missing.every((i) => i.sapQty !== 0 && i.diff === null && i.contributions.length === 0)).toBe(true);
+    // choosing one round changes the total
+    await admin('POST', `/api/consolidations/${id}/choose`, { warehouse: '151', itemCode: '1111', source: String(a) });
+    const after = (await admin('GET', `/api/consolidations/${id}/items`)).body.items as Item[];
+    expect(after.find((i) => i.itemCode === '1111')!.qty).toBe(20);
+    // reading changes nothing in SAP, and a counter has no access
+    expect(sap.calls).toBe(0);
+    expect((await k1('GET', `/api/consolidations/${id}/items`)).status).toBe(403);
+    const x = await admin('GET', `/api/consolidations/${id}/export.xlsx`);
+    expect(x.status).toBe(200);
+    expect((await k1('GET', `/api/consolidations/${id}/export.xlsx`)).status).toBe(403);
+  });
+});

@@ -28,6 +28,7 @@ import MergeTypeRounded from '@mui/icons-material/MergeTypeRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, type Consolidation, type ConsolidationCandidate, type ConsolidationView } from '../api/client';
+import { ConsolidatedItems } from '../components/ConsolidatedItems';
 import { EmptyState } from '../components/ui';
 import { dateTime, num } from '../format';
 import { useMe, useMeta, useOncePerPress } from '../hooks';
@@ -373,6 +374,8 @@ export function ConsolidationPage() {
           </Box>
         )}
       </Paper>
+
+      <ConsolidatedItems id={id} roundIds={c.rounds.map((r) => r.id)} version={q.dataUpdatedAt} />
 
       <Paper variant="outlined" sx={{ borderRadius: 3, p: 2 }}>
         <Stack spacing={1.5}>

@@ -347,6 +347,15 @@ export async function buildApp(opts: {
     const body = z.object({ name: z.string().min(1).max(100), roundIds: z.array(z.number().int().positive()).min(2).max(50) }).parse(req.body);
     return { consolidation: s.consolidations.create(u(req), body) };
   });
+  app.get('/api/consolidations/:id/items', manager, async (req) => s.consolidations.items(consId(req)));
+  app.get('/api/consolidations/:id/export.xlsx', manager, async (req, reply: FastifyReply) => {
+    const { buffer, filename } = await s.consolidations.excel(consId(req));
+    reply
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'no-store');
+    return reply.send(buffer);
+  });
   app.get('/api/consolidations/:id', manager, async (req) => s.consolidations.view(consId(req)));
   app.post('/api/consolidations/:id/choose', manager, async (req) => {
     const body = z.object({ warehouse: z.string().min(1).max(20), itemCode: z.string().min(1).max(60), source: z.string().min(1).max(20) }).parse(req.body);

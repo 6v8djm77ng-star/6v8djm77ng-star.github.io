@@ -126,6 +126,16 @@ export interface ConsolidatedLine {
   choice: string | null;
   qty: number;
 }
+/** qty null = has stock in SAP and was counted in none of the rounds */
+export interface ConsolidatedItem {
+  warehouse: string;
+  itemCode: string;
+  itemName: string;
+  contributions: { roundId: number; roundName: string; qty: number }[];
+  qty: number | null;
+  sapQty: number;
+  diff: number | null;
+}
 export interface ConsolidationView {
   consolidation: Consolidation;
   totalLines: number;

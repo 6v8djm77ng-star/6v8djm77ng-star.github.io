@@ -2,6 +2,7 @@ import type { Db } from '../db/database.js';
 import { audit } from '../db/database.js';
 import type { SapGateway } from '../sap/types.js';
 import { AppError } from './errors.js';
+import { addSheet, newWorkbook } from './reports.js';
 import { localDate, type MovedLine, type RoundService } from './rounds.js';
 import type { User } from './users.js';
 
@@ -29,6 +30,18 @@ export interface ConsolidatedLine {
   /** 'sum' or the id of the round whose count is taken; null = counted in several rounds and not approved yet */
   choice: string | null;
   qty: number;
+}
+
+/** One row of the full consolidated list. qty null = has stock in SAP and was counted in none of the rounds. */
+export interface ConsolidatedItem {
+  warehouse: string;
+  itemCode: string;
+  itemName: string;
+  contributions: Contribution[];
+  qty: number | null;
+  /** SAP stock when the newest round of that warehouse was opened */
+  sapQty: number;
+  diff: number | null;
 }
 
 export interface Consolidation {
@@ -95,9 +108,9 @@ export class ConsolidationService {
   }
 
   private roundIds(id: number) {
-    return (this.db.prepare('SELECT round_id FROM consolidation_rounds WHERE consolidation_id=? ORDER BY round_id').all(id) as { round_id: number }[]).map(
-      (x) => x.round_id,
-    );
+    return (
+      this.db.prepare('SELECT round_id FROM consolidation_rounds WHERE consolidation_id=? ORDER BY round_id').all(id) as { round_id: number }[]
+    ).map((x) => x.round_id);
   }
 
   private toConsolidation(r: Row): Consolidation {
@@ -164,11 +177,13 @@ export class ConsolidationService {
     const ids = this.roundIds(id);
     const names = new Map(ids.map((rid) => [rid, this.rounds.get(rid).name]));
     const choices = new Map(
-      (this.db.prepare('SELECT warehouse, item_code, source FROM consolidation_choices WHERE consolidation_id=?').all(id) as {
-        warehouse: string;
-        item_code: string;
-        source: string;
-      }[]).map((c) => [`${c.warehouse}|${c.item_code}`, c.source]),
+      (
+        this.db.prepare('SELECT warehouse, item_code, source FROM consolidation_choices WHERE consolidation_id=?').all(id) as {
+          warehouse: string;
+          item_code: string;
+          source: string;
+        }[]
+      ).map((c) => [`${c.warehouse}|${c.item_code}`, c.source]),
     );
     const byKey = new Map<string, ConsolidatedLine>();
     for (const rid of ids) {
@@ -209,6 +224,74 @@ export class ConsolidationService {
       pendingOverlaps: overlaps.filter((l) => l.choice === null).length,
       negative: lines.filter((l) => l.qty < 0).length,
     };
+  }
+
+  /**
+   * Shay 29.12: the whole consolidated list - every counted item with what each round counted, against SAP's stock when
+   * the newest round of the warehouse was opened, and the items with stock that none of the rounds counted. Read-only.
+   */
+  items(id: number): { rounds: { id: number; name: string }[]; items: ConsolidatedItem[] } {
+    const c = this.get(id);
+    const newest = new Map<string, number>();
+    for (const r of c.rounds) for (const w of r.warehouses) newest.set(w, Math.max(newest.get(w) ?? 0, r.id));
+    const sap = new Map<string, { name: string; qty: number }>();
+    const snap = this.db.prepare('SELECT item_code, item_name, sap_qty FROM snapshot_items WHERE round_id=? AND warehouse=?');
+    for (const [w, rid] of newest) {
+      for (const s of snap.all(rid, w) as { item_code: string; item_name: string; sap_qty: number }[]) {
+        sap.set(`${w}|${s.item_code}`, { name: s.item_name, qty: s.sap_qty });
+      }
+    }
+    const items: ConsolidatedItem[] = this.lines(id).map((l) => {
+      const key = `${l.warehouse}|${l.itemCode}`;
+      const sapQty = sap.get(key)?.qty ?? 0;
+      sap.delete(key);
+      const { warehouse, itemCode, itemName, contributions, qty } = l;
+      return { warehouse, itemCode, itemName, contributions, qty, sapQty, diff: qty - sapQty };
+    });
+    for (const [key, s] of sap) {
+      if (!s.qty) continue;
+      const at = key.indexOf('|');
+      items.push({
+        warehouse: key.slice(0, at),
+        itemCode: key.slice(at + 1),
+        itemName: s.name,
+        contributions: [],
+        qty: null,
+        sapQty: s.qty,
+        diff: null,
+      });
+    }
+    items.sort((a, b) => a.warehouse.localeCompare(b.warehouse) || a.itemCode.localeCompare(b.itemCode));
+    return { rounds: c.rounds.map((r) => ({ id: r.id, name: r.name })), items };
+  }
+
+  async excel(id: number): Promise<{ buffer: Buffer; filename: string }> {
+    const { rounds, items } = this.items(id);
+    const wb = newWorkbook();
+    addSheet(wb, {
+      name: 'ריכוז ספירות',
+      columns: [
+        { header: 'מחסן', key: 'warehouse', width: 8 },
+        { header: 'מק"ט', key: 'itemCode', width: 16 },
+        { header: 'תיאור', key: 'itemName', width: 40 },
+        ...rounds.map((r) => ({ header: `סבב ${r.id}`, key: `r${r.id}`, width: 11, numeric: true })),
+        { header: 'סה"כ נספר', key: 'qty', width: 11, numeric: true },
+        { header: 'יתרת SAP', key: 'sapQty', width: 11, numeric: true },
+        { header: 'הפרש', key: 'diff', width: 9, numeric: true },
+        { header: 'מצב', key: 'state', width: 12 },
+      ],
+      rows: items.map((i) => ({
+        warehouse: i.warehouse,
+        itemCode: i.itemCode,
+        itemName: i.itemName,
+        ...Object.fromEntries(i.contributions.map((x) => [`r${x.roundId}`, x.qty])),
+        qty: i.qty,
+        sapQty: i.sapQty,
+        diff: i.diff,
+        state: i.qty === null ? 'לא נספר' : i.diff === 0 ? 'תואם' : 'הפרש',
+      })),
+    });
+    return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename: `consolidation-${id}-${new Date().toISOString().slice(0, 10)}.xlsx` };
   }
 
   private assertEditable(id: number) {

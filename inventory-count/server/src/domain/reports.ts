@@ -409,7 +409,7 @@ function fmtDate(iso: string | null | undefined) {
 const STATUS_HE = { open: 'פתוח', paused: 'מושהה', review: 'בבדיקה', closed: 'סגור' } as const;
 const stamp = () => new Date().toISOString().slice(0, 10);
 
-function newWorkbook(): ExcelJS.Workbook {
+export function newWorkbook(): ExcelJS.Workbook {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Inventory Count';
   wb.created = new Date();
@@ -417,7 +417,7 @@ function newWorkbook(): ExcelJS.Workbook {
 }
 
 /** A sheet per section; Excel sheet names are max 31 chars, without \\ / * ? : [ ], and unique per workbook. */
-function addSheet(wb: ExcelJS.Workbook, s: ReportSection): void {
+export function addSheet(wb: ExcelJS.Workbook, s: ReportSection): void {
   const base = s.name.replace(/[\\/*?:[\]]/g, '').slice(0, 31) || 'גיליון';
   let name = base;
   for (let n = 2; wb.getWorksheet(name); n++) name = `${base.slice(0, 31 - String(n).length - 1)} ${n}`;
