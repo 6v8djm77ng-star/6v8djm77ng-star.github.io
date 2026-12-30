@@ -3,6 +3,7 @@
  * consolidation), with a manager's approval for items counted in more than one round. And deleting a round.
  */
 import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { openDatabase, type Db } from '../src/db/database.js';
@@ -22,6 +23,7 @@ class SlowSap extends MockSapGateway {
 let app: FastifyInstance;
 let db: Db;
 let sap: SlowSap;
+let services: ReturnType<typeof createServices>;
 let admin: ReturnType<typeof call>;
 let maly: ReturnType<typeof call>;
 let k1: ReturnType<typeof call>;
@@ -60,7 +62,7 @@ async function close(roundId: number) {
 beforeEach(async () => {
   db = openDatabase(':memory:');
   sap = new SlowSap();
-  const services = createServices(db, sap, { warehouses: [{ code: '151', name: 'צבר' }], sapPosters: ['maly'], userAdmins: ['admin'] });
+  services = createServices(db, sap, { warehouses: [{ code: '151', name: 'צבר' }], sapPosters: ['maly'], userAdmins: ['admin'] });
   await services.users.ensureBootstrapAdmin('admin', '9999');
   await services.users.create(null, { username: 'maly', displayName: 'מלי', role: 'manager', pin: '482913' });
   app = await buildApp({ services, sapMode: 'mock', cookieSecure: false });
@@ -251,5 +253,38 @@ describe('the full consolidated list (Shay 29.12)', () => {
     const x = await admin('GET', `/api/consolidations/${id}/export.xlsx`);
     expect(x.status).toBe(200);
     expect((await k1('GET', `/api/consolidations/${id}/export.xlsx`)).status).toBe(403);
+  });
+
+  it('shows the exception items of all the rounds, without cancelled ones, and never as counted lines (Shay 30.12)', async () => {
+    const a = await openRound('צד ימין', ids.k1!);
+    const b = await openRound('צד שמאל', ids.k2!);
+    await count(k1, a, '1111', 20);
+    await count(k2, b, '1111', 15);
+    const report = async (who: typeof k1, round: number, description: string, extra = {}) => {
+      const id = randomUUID();
+      const r = await who('POST', `/api/rounds/${round}/exceptions`, { id, description, qty: 1, ...extra });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return id;
+    };
+    await report(k1, a, 'מיקסר ללא מדבקה', { serial: 'X100' });
+    await report(k2, b, 'קומקום לא מוכר', { notes: 'מדף עליון' });
+    const wrong = await report(k2, b, 'דיווח שגוי');
+    expect((await admin('POST', `/api/rounds/${b}/exceptions/${wrong}/cancel`, { reason: 'טעות' })).status).toBe(200);
+    await close(a);
+    await close(b);
+    const id = (await admin('POST', '/api/consolidations', { name: 'צבר', roundIds: [a, b] })).body.consolidation.id as number;
+    const { items, exceptions } = (await admin('GET', `/api/consolidations/${id}/items`)).body;
+    expect(exceptions.map((e: { roundId: number; description: string; serial: string | null }) => [e.roundId, e.description, e.serial])).toEqual([
+      [a, 'מיקסר ללא מדבקה', 'X100'],
+      [b, 'קומקום לא מוכר', null],
+    ]);
+    expect(items.filter((i: { qty: number | null }) => i.qty !== null)).toHaveLength(1);
+    const { buffer } = await services.consolidations.excel(id);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    const text = JSON.stringify(wb.getWorksheet('פריטים חריגים')!.getSheetValues());
+    expect(text).toContain('X100');
+    expect(text).toContain('קומקום לא מוכר');
+    expect(text).not.toContain('דיווח שגוי');
   });
 });

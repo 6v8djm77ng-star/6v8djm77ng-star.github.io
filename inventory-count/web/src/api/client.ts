@@ -136,6 +136,22 @@ export interface ConsolidatedItem {
   sapQty: number;
   diff: number | null;
 }
+/** reported in a round as not in the list; not part of the document sent to SAP */
+export interface ConsolidatedException {
+  id: string;
+  roundId: number;
+  warehouse: string;
+  code: string | null;
+  barcode: string | null;
+  serial: string | null;
+  description: string;
+  qty: number;
+  notes: string | null;
+  sapItemCode: string | null;
+  reviewStatus: 'pending' | 'resolved';
+  reviewNote: string | null;
+  userName: string;
+}
 export interface ConsolidationView {
   consolidation: Consolidation;
   totalLines: number;

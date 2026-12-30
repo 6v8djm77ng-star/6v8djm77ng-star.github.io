@@ -44,6 +44,23 @@ export interface ConsolidatedItem {
   diff: number | null;
 }
 
+/** An item reported in a round as not in the list ("פריט חריג"). It has no line in the document sent to SAP. */
+export interface ConsolidatedException {
+  id: string;
+  roundId: number;
+  warehouse: string;
+  code: string | null;
+  barcode: string | null;
+  serial: string | null;
+  description: string;
+  qty: number;
+  notes: string | null;
+  sapItemCode: string | null;
+  reviewStatus: 'pending' | 'resolved';
+  reviewNote: string | null;
+  userName: string;
+}
+
 export interface Consolidation {
   id: number;
   name: string;
@@ -230,7 +247,7 @@ export class ConsolidationService {
    * Shay 29.12: the whole consolidated list - every counted item with what each round counted, against SAP's stock when
    * the newest round of the warehouse was opened, and the items with stock that none of the rounds counted. Read-only.
    */
-  items(id: number): { rounds: { id: number; name: string }[]; items: ConsolidatedItem[] } {
+  items(id: number): { rounds: { id: number; name: string }[]; items: ConsolidatedItem[]; exceptions: ConsolidatedException[] } {
     const c = this.get(id);
     const newest = new Map<string, number>();
     for (const r of c.rounds) for (const w of r.warehouses) newest.set(w, Math.max(newest.get(w) ?? 0, r.id));
@@ -262,11 +279,23 @@ export class ConsolidationService {
       });
     }
     items.sort((a, b) => a.warehouse.localeCompare(b.warehouse) || a.itemCode.localeCompare(b.itemCode));
-    return { rounds: c.rounds.map((r) => ({ id: r.id, name: r.name })), items };
+    return { rounds: c.rounds.map((r) => ({ id: r.id, name: r.name })), items, exceptions: this.exceptions(id) };
+  }
+
+  /** Shay 30.12: the exception items of all the rounds (cancelled reports excluded), so none is forgotten. Read-only. */
+  private exceptions(id: number) {
+    return this.db
+      .prepare(
+        `SELECT e.id, e.round_id AS roundId, e.warehouse, e.code, e.barcode, e.serial, e.description, e.qty, e.notes,
+                e.sap_item_code AS sapItemCode, e.review_status AS reviewStatus, e.review_note AS reviewNote, u.display_name AS userName
+         FROM exception_items e JOIN consolidation_rounds cr ON cr.round_id=e.round_id JOIN users u ON u.id=e.user_id
+         WHERE cr.consolidation_id=? AND e.cancelled_at IS NULL ORDER BY e.warehouse, e.round_id, e.created_at`,
+      )
+      .all(id) as ConsolidatedException[];
   }
 
   async excel(id: number): Promise<{ buffer: Buffer; filename: string }> {
-    const { rounds, items } = this.items(id);
+    const { rounds, items, exceptions } = this.items(id);
     const wb = newWorkbook();
     addSheet(wb, {
       name: 'ריכוז ספירות',
@@ -290,6 +319,24 @@ export class ConsolidationService {
         diff: i.diff,
         state: i.qty === null ? 'לא נספר' : i.diff === 0 ? 'תואם' : 'הפרש',
       })),
+    });
+    addSheet(wb, {
+      name: 'פריטים חריגים',
+      columns: [
+        { header: 'מחסן', key: 'warehouse', width: 8 },
+        { header: 'סבב', key: 'roundId', width: 8, numeric: true },
+        { header: 'תיאור', key: 'description', width: 40 },
+        { header: 'כמות', key: 'qty', width: 9, numeric: true },
+        { header: 'מס"ד', key: 'serial', width: 16 },
+        { header: 'קוד', key: 'code', width: 16 },
+        { header: 'ברקוד', key: 'barcode', width: 18 },
+        { header: 'מק"ט ב-SAP', key: 'sapItemCode', width: 14 },
+        { header: 'סופר', key: 'userName', width: 14 },
+        { header: 'הערות', key: 'notes', width: 30 },
+        { header: 'מצב', key: 'state', width: 12 },
+        { header: 'ממצא הבדיקה', key: 'reviewNote', width: 30 },
+      ],
+      rows: exceptions.map((e) => ({ ...e, state: e.reviewStatus === 'resolved' ? 'נבדק' : 'ממתין' })),
     });
     return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), filename: `consolidation-${id}-${new Date().toISOString().slice(0, 10)}.xlsx` };
   }
