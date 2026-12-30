@@ -288,3 +288,53 @@ describe('the full consolidated list (Shay 29.12)', () => {
     expect(text).not.toContain('דיווח שגוי');
   });
 });
+
+describe('giving up a document that was closed by hand in SAP (Maly 30.12)', () => {
+  it('a consolidation: refused while the document is open or posted, then its rounds are free with all their counts', async () => {
+    const { a, b } = await twoClosedRounds();
+    const id = (await admin('POST', '/api/consolidations', { name: 'מוקדם מדי', roundIds: [a, b] })).body.consolidation.id as number;
+    const url = `/api/consolidations/${id}/release-from-sap`;
+    expect((await admin('POST', url)).status).toBe(409); // not sent yet
+    await admin('POST', `/api/consolidations/${id}/approve-all-sum`);
+    const doc = (await maly('POST', `/api/consolidations/${id}/send-to-sap`)).body.docEntry as number;
+    expect((await k1('POST', url)).status).toBe(403);
+    expect((await admin('POST', url)).status).toBe(409); // still open in SAP
+    expect((await admin('POST', `/api/rounds/${a}/release-from-sap`)).status).toBe(409); // only as a whole
+    expect((await admin('GET', `/api/rounds/${a}`)).body.round.sapDocEntry).toBe(doc);
+
+    sap.closedCountings.add(doc);
+    sap.postings.push({ countingEntry: doc, docEntry: 900 } as never);
+    expect((await admin('POST', url)).status).toBe(409); // stock was already updated from it
+    sap.postings.pop();
+
+    const r = await admin('POST', url);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(sap.calls).toBe(1);
+    for (const rid of [a, b]) {
+      expect((await admin('GET', `/api/rounds/${rid}`)).body.round).toMatchObject({ status: 'closed', sapSentAt: null, sapDocNum: null, consolidationId: null });
+    }
+    // again, together: a new document with the same counts
+    const id2 = (await admin('POST', '/api/consolidations', { name: 'חדש', roundIds: [a, b] })).body.consolidation.id as number;
+    await admin('POST', `/api/consolidations/${id2}/approve-all-sum`);
+    // the answer of the new send is lost before it reached SAP: the old closed document must not be taken for it
+    db.prepare("UPDATE consolidations SET sap_send_attempted_at='2026-12-30' WHERE id=?").run(id2);
+    const again = await maly('POST', `/api/consolidations/${id2}/send-to-sap`);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.docEntry).not.toBe(doc);
+    expect(sap.calls).toBe(2);
+    expect(sap.createdDocuments.at(-1)!.lines.map((l) => [l.itemCode, l.countedQty])).toEqual([
+      ['1111', 35],
+      ['2222', 1],
+    ]);
+  });
+
+  it('a single round: after the release it can join a consolidation', async () => {
+    const { a, b } = await twoClosedRounds();
+    const doc = (await maly('POST', `/api/rounds/${a}/send-to-sap`)).body.docEntry as number;
+    expect((await admin('POST', `/api/rounds/${a}/release-from-sap`)).status).toBe(409);
+    sap.closedCountings.add(doc);
+    expect((await admin('POST', `/api/rounds/${a}/release-from-sap`)).status).toBe(200);
+    expect((await admin('POST', '/api/consolidations', { name: 'יחד', roundIds: [a, b] })).status).toBe(200);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  });
+});

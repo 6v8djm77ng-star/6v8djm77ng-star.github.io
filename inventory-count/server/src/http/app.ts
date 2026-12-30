@@ -325,6 +325,8 @@ export async function buildApp(opts: {
   });
   // Step 1 (SAP_POSTERS only): open Inventory Counting document in SAP; does not change stock.
   app.post('/api/rounds/:id/send-to-sap', manager, async (req) => s.rounds.sendToSap(u(req), roundId(req)));
+  // a document closed by hand in SAP: READ-ONLY check there, then the counts are free again
+  app.post('/api/rounds/:id/release-from-sap', manager, async (req) => s.rounds.releaseFromSap(u(req), roundId(req)));
   app.get('/api/rounds/:id/posting-preview', manager, async (req) => s.rounds.postingPreview(u(req), roundId(req)));
   // Step 2 done by Maly in SAP: READ-ONLY lookup of the posting made from the counting document
   app.post('/api/rounds/:id/check-sap-posting', manager, async (req) => s.rounds.checkSapPosting(u(req), roundId(req)));
@@ -363,6 +365,7 @@ export async function buildApp(opts: {
   });
   app.post('/api/consolidations/:id/approve-all-sum', manager, async (req) => s.consolidations.approveAllSum(u(req), consId(req)));
   app.post('/api/consolidations/:id/delete', manager, async (req) => s.consolidations.remove(u(req), consId(req)));
+  app.post('/api/consolidations/:id/release-from-sap', manager, async (req) => s.consolidations.release(u(req), consId(req)));
   // SAP_POSTERS only: ONE open Inventory Counting document for all the rounds; does not change stock.
   app.post('/api/consolidations/:id/send-to-sap', manager, async (req) => s.consolidations.sendToSap(u(req), consId(req)));
 

@@ -189,6 +189,33 @@ export class ConsolidationService {
     return { removed: true };
   }
 
+  /**
+   * Maly 30.12: a consolidation sent too early. Its document was closed by hand in SAP (checked, read-only); the
+   * consolidation is dissolved and its rounds are closed rounds again, with all their counts. Writes nothing to SAP.
+   */
+  async release(actor: User, id: number) {
+    if (this.busy.has(id)) throw new AppError('CONFLICT', 'השליחה של הריכוז ל-SAP עדיין בביצוע');
+    this.busy.add(id);
+    try {
+      const c = this.get(id);
+      const { sapDocEntry: entry, sapDocNum: num } = c;
+      if (!c.sapSentAt || !entry) throw new AppError('CONFLICT', 'הריכוז לא נשלח ל-SAP');
+      const roundIds = c.rounds.map((r) => r.id);
+      return await this.rounds.lockRounds(roundIds, async () => {
+        await this.rounds.assertDocumentGivenUp(entry, num);
+        this.db.transaction(() => {
+          this.rounds.forgetDocument(actor, consolidationReference(id), entry, num, roundIds);
+          for (const t of ['consolidation_choices', 'consolidation_rounds']) this.db.prepare(`DELETE FROM ${t} WHERE consolidation_id=?`).run(id);
+          this.db.prepare('DELETE FROM consolidations WHERE id=?').run(id);
+        })();
+        audit(this.db, actor.id, 'consolidation.sap_released', 'consolidation', id, { docEntry: entry, docNum: num, name: c.name, roundIds });
+        return { released: true };
+      });
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+
   /** Every counted item of the rounds, one line per warehouse + item, with what each round counted. */
   lines(id: number): ConsolidatedLine[] {
     const ids = this.roundIds(id);
@@ -404,7 +431,7 @@ export class ConsolidationService {
     } catch (e) {
       throw new AppError('SAP_ERROR', 'לא ניתן לבדוק ב-SAP אם מסמך הספירה של הריכוז כבר נוצר. לא נשלח דבר.', String(e));
     }
-    if (!doc) {
+    if (!doc || this.rounds.wasReleased(consolidationReference(c.id), doc.docEntry)) {
       this.db.prepare('UPDATE consolidations SET sap_send_attempted_at=NULL WHERE id=?').run(c.id);
       return null;
     }

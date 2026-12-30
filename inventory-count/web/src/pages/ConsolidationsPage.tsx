@@ -29,6 +29,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, type Consolidation, type ConsolidationCandidate, type ConsolidationView } from '../api/client';
 import { ConsolidatedItems } from '../components/ConsolidatedItems';
+import { ReleaseFromSap } from '../components/ReleaseFromSap';
 import { EmptyState } from '../components/ui';
 import { dateTime, num } from '../format';
 import { useMe, useMeta, useOncePerPress } from '../hooks';
@@ -393,6 +394,15 @@ export function ConsolidationPage() {
                   {c.sapMovedLines.map((l) => `${l.itemCode} (מחסן ${l.warehouse}, נספר ${num(l.countedQty)})`).join(', ')}
                 </Alert>
               )}
+              <ReleaseFromSap
+                url={`/api/consolidations/${id}/release-from-sap`}
+                docNum={c.sapDocNum}
+                onDone={() => {
+                  navigate('/consolidations', { replace: true });
+                  qc.removeQueries({ queryKey: key });
+                  refreshAll();
+                }}
+              />
             </>
           ) : !poster ? (
             <Alert severity="info">ההעברה ל-SAP נעשית ע״י המשתמש המורשה. אפשר כבר לאשר את הפריטים שנספרו ביותר מסבב אחד.</Alert>

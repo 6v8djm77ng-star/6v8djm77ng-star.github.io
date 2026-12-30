@@ -23,6 +23,7 @@ import { dateTime, num, signed } from '../../format';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
+import { ReleaseFromSap } from '../../components/ReleaseFromSap';
 import { useMe, useMeta, useOncePerPress } from '../../hooks';
 
 export function CloseTab({ data }: { data: RoundData }) {
@@ -261,6 +262,9 @@ function SapTransfer({ round }: { round: Round }) {
               מסמך ספירה {round.sapDocNum} נוצר ב-SAP (פתוח) · {round.sapSentBy ?? ''} · {dateTime(round.sapSentAt)}
             </Alert>
             {round.sapMovedLines.length > 0 && <MovedLines lines={round.sapMovedLines} />}
+            {!round.sapPostedAt && !round.consolidationId && (
+              <ReleaseFromSap url={`/api/rounds/${round.id}/release-from-sap`} docNum={round.sapDocNum} onDone={refresh} />
+            )}
           </Stack>
         ) : round.consolidationId ? (
           <Alert

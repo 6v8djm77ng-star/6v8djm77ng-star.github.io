@@ -99,6 +99,8 @@ export interface SapGateway {
    * newest first; null if none. Used before every send, so a send whose answer was lost is never repeated.
    */
   findCountingByReference(reference: string, since: string): Promise<{ docEntry: number; docNum: number; open: boolean } | null>;
+  /** READ-ONLY: is this counting document still open in SAP; null if there is no such document. */
+  getCountingState(docEntry: number): Promise<{ docNum: number; open: boolean } | null>;
   /** READ-ONLY: an inventory posting made from this counting document, or null. */
   findPostingForCounting(countingEntry: number): Promise<{ docEntry: number; docNum: number } | null>;
   /** READ-ONLY: the counting document as it is in SAP now, with serial/batch management per line. */

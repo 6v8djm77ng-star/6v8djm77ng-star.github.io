@@ -236,6 +236,15 @@ export class LiveSapGateway implements SapGateway {
     return r ? { docEntry: Number(r.DocEntry), docNum: Number(r.DocNum), open: String(r.Status) !== 'C' } : null;
   }
 
+  async getCountingState(docEntry: number) {
+    // READ-ONLY (OINC). Anything but 'C' counts as open.
+    const req = await this.request();
+    req.input('e', sql.Int, docEntry);
+    const result = await req.query('SELECT DocNum, Status FROM OINC WITH (NOLOCK) WHERE DocEntry = @e');
+    const r = result.recordset[0] as { DocNum: number; Status: string } | undefined;
+    return r ? { docNum: Number(r.DocNum), open: String(r.Status) !== 'C' } : null;
+  }
+
   async findPostingForCounting(countingEntry: number) {
     // READ-ONLY (OIQR/IQR1 = Inventory Posting). A posting line keeps the counting document it came from.
     const req = await this.request();

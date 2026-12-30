@@ -267,6 +267,18 @@ const migrations: string[] = [
   ALTER TABLE exception_items ADD COLUMN cancelled_by INTEGER REFERENCES users(id);
   ALTER TABLE exception_items ADD COLUMN cancel_reason TEXT;
   `,
+  // v13 (Maly 30.12): a counting document closed in SAP without a posting gives its rounds back. Its number is kept per
+  // reference, so a later send with the same reference never takes the old, closed document for its own.
+  `
+  CREATE TABLE sap_released_documents (
+    reference   TEXT NOT NULL,
+    doc_entry   INTEGER NOT NULL,
+    doc_num     INTEGER,
+    released_by INTEGER NOT NULL REFERENCES users(id),
+    released_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (reference, doc_entry)
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Db {

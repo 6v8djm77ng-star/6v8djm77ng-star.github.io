@@ -806,7 +806,7 @@ export class RoundService {
     } catch (e) {
       throw new AppError('SAP_ERROR', 'לא ניתן לבדוק ב-SAP אם מסמך הספירה של הסבב כבר נוצר. לא נשלח דבר.', String(e));
     }
-    if (!doc) {
+    if (!doc || this.wasReleased(sapReference(round.id), doc.docEntry)) {
       this.db.prepare('UPDATE rounds SET sap_send_attempted_at=NULL WHERE id=?').run(round.id);
       return null;
     }
@@ -818,6 +818,54 @@ export class RoundService {
       .run(doc.docEntry, doc.docNum, actor.id, round.id);
     audit(this.db, actor.id, 'round.sap_sent_adopted', 'round', round.id, doc);
     return { docEntry: doc.docEntry, docNum: doc.docNum };
+  }
+
+  /** Was this document closed in SAP and given up earlier? Then it is not the answer of a new send. */
+  wasReleased(reference: string, docEntry: number) {
+    return !!this.db.prepare('SELECT 1 FROM sap_released_documents WHERE reference=? AND doc_entry=?').get(reference, docEntry);
+  }
+
+  /** READ-ONLY on SAP: only a counting document that is closed there, with no posting made from it, can be given up. */
+  async assertDocumentGivenUp(docEntry: number, docNum: number | null) {
+    let state;
+    let posting;
+    try {
+      state = await this.sap.getCountingState(docEntry);
+      posting = await this.sap.findPostingForCounting(docEntry);
+    } catch (e) {
+      throw new AppError('SAP_ERROR', 'לא ניתן לבדוק את מסמך הספירה ב-SAP. לא השתנה דבר.', String(e));
+    }
+    if (posting) throw new AppError('CONFLICT', `ממסמך ספירה ${docNum} כבר נעשה עדכון מלאי ב-SAP (מסמך ${posting.docNum}). אי אפשר לשחרר אותו.`);
+    if (!state) throw new AppError('CONFLICT', `מסמך ספירה ${docNum} לא נמצא ב-SAP. לא השתנה דבר.`);
+    if (state.open) throw new AppError('CONFLICT', `מסמך ספירה ${docNum} עדיין פתוח ב-SAP. יש לסגור אותו קודם ב-SAP, ואז לנסות שוב.`);
+  }
+
+  /** Call inside a transaction. The rounds become closed rounds that were never sent; their counts are untouched. */
+  forgetDocument(actor: User, reference: string, docEntry: number, docNum: number | null, roundIds: number[]) {
+    this.db
+      .prepare('INSERT OR IGNORE INTO sap_released_documents (reference, doc_entry, doc_num, released_by) VALUES (?,?,?,?)')
+      .run(reference, docEntry, docNum, actor.id);
+    const clear = this.db.prepare(
+      `UPDATE rounds SET sap_doc_entry=NULL, sap_doc_num=NULL, sap_sent_at=NULL, sap_sent_by=NULL, sap_moved_lines=NULL, sap_manual_lines=NULL
+       WHERE id=? AND sap_doc_entry=? AND sap_posted_at IS NULL`,
+    );
+    for (const id of roundIds) {
+      if (clear.run(id, docEntry).changes !== 1) throw new AppError('CONFLICT', 'מצב הסבב השתנה בינתיים. רעננו את המסך ונסו שוב.');
+    }
+  }
+
+  /** Maly 30.12: a round sent too early. Its document was closed by hand in SAP; writes nothing to SAP. */
+  async releaseFromSap(actor: User, roundId: number) {
+    return this.lockRounds([roundId], async () => {
+      const r = this.get(roundId);
+      if (r.consolidationId) throw new AppError('CONFLICT', 'הסבב נשלח ל-SAP כחלק מריכוז. השחרור נעשה ממסך הריכוז.');
+      if (!r.sapSentAt || !r.sapDocEntry) throw new AppError('CONFLICT', 'הסבב לא נשלח ל-SAP');
+      const { sapDocEntry: entry, sapDocNum: num } = r;
+      await this.assertDocumentGivenUp(entry, num);
+      this.db.transaction(() => this.forgetDocument(actor, sapReference(roundId), entry, num, [roundId]))();
+      audit(this.db, actor.id, 'round.sap_released', 'round', roundId, { docEntry: entry, docNum: num });
+      return { released: true };
+    });
   }
 
   /** READ-ONLY on SAP: a posting already made from this round's counting document (answer lost) is recorded. */

@@ -130,6 +130,14 @@ export class MockSapGateway implements SapGateway {
     return d ? { docEntry: d.docEntry, docNum: d.docEntry, open: !this.postings.some((p) => p.countingEntry === d.docEntry) } : null;
   }
 
+  /** counting documents closed by hand in SAP (tests) */
+  closedCountings = new Set<number>();
+
+  async getCountingState(docEntry: number) {
+    const d = this.createdDocuments.find((x) => x.docEntry === docEntry);
+    return d ? { docNum: docEntry, open: !this.closedCountings.has(docEntry) && !this.postings.some((p) => p.countingEntry === docEntry) } : null;
+  }
+
   async findPostingForCounting(countingEntry: number) {
     const p = this.postings.find((x) => x.countingEntry === countingEntry);
     return p ? { docEntry: p.docEntry, docNum: p.docEntry } : null;
