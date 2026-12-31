@@ -627,7 +627,10 @@ export class CountingService {
       const inSnap = this.db
         .prepare('SELECT 1 FROM snapshot_items WHERE round_id=? AND warehouse=? AND item_code=? COLLATE NOCASE')
         .get(roundId, ctx.warehouse, code);
-      if (inSnap) throw new AppError('CONFLICT', `הפריט ${code} קיים ב-SAP במחסן הזה. יש לספור אותו בפריט, לא כפריט חריג.`);
+      // Shay 31.12: a label whose serial SAP does not know, on an item SAP does know, had no way in: counting refused the
+      // serial and this check refused the exception. With an unknown serial on a serial-managed item it is an exception.
+      const unknownSerial = !!serial && this.isSerialManaged(roundId, ctx.warehouse, code);
+      if (inSnap && !unknownSerial) throw new AppError('CONFLICT', `הפריט ${code} קיים ב-SAP במחסן הזה. יש לספור אותו בפריט, לא כפריט חריג.`);
     }
     // Validate the photo before writing anything, so a bad image never leaves a half-saved item.
     const photo = input.photo ? decodePhoto(input.photo) : null;

@@ -136,6 +136,17 @@ describe('warehouse 3: count by manufacturer serial (Moti 07/12)', () => {
     expect(round.sapManualLines).toEqual([{ itemCode: '022205', warehouse: '3', countedQty: 1, inWhsQty: 2, variance: -1, reason: 'serial' }]);
   });
 
+  it('a label whose serial SAP does not know, on an item SAP knows, goes in as an exception (Shay 31.12)', async () => {
+    const report = (extra: object) =>
+      call('POST', `/api/rounds/${roundId}/exceptions`, { id: randomUUID(), warehouse: '3', code: '20216', description: 'mixer', qty: 1, ...extra });
+    expect((await count('20216', 1, { serial: 'T4562' })).status).toBe(404);
+    expect((await report({ serial: 'T4562' })).status).toBe(200);
+    // still refused: no serial at all, a serial SAP knows, the same unit twice
+    expect((await report({})).status).toBe(409);
+    expect((await report({ serial: 'M1190' })).status).toBe(409);
+    expect((await report({ serial: 't4562' })).status).toBe(409);
+  });
+
   it('manager sees expected serials per item; the serial report lists missing, extra and found', async () => {
     await count('20216', 1, { serial: 'M1190' });
     await call('POST', `/api/rounds/${roundId}/exceptions`, {
