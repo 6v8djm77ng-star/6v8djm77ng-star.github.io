@@ -41,6 +41,7 @@ const services = createServices(db, sap, {
   // 18.12 (Izik): only Maly creates item masters in SAP, by hand. The app never does, whatever SAP_ALLOW_ITEM_CREATE says.
   allowItemCreate: false,
   sapPosters: cfg.SAP_POSTERS,
+  sapApprovers: cfg.SAP_APPROVERS,
   userAdmins: cfg.USER_ADMINS,
   counterCreators: cfg.COUNTER_CREATORS,
   allowPosting: cfg.SAP_ALLOW_POSTING,

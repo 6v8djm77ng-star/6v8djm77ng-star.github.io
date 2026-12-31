@@ -50,6 +50,12 @@ const schema = z.object({
     .string()
     .optional()
     .transform((v) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  // Who approves a send to SAP before the poster can make it (Izik 31.12: counts were sent before he checked them).
+  // Default: Izik's admin user. An empty value turns the approval step off.
+  SAP_APPROVERS: z
+    .string()
+    .default('admin')
+    .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
   // Usernames that manage users (add users, change PINs and roles). Izik 19.12: his admin user and Moti.
   USER_ADMINS: z
     .string()

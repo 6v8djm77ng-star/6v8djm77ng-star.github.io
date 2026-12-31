@@ -56,6 +56,8 @@ export interface User {
   active: boolean;
   /** May transfer closed rounds to SAP (set on the server, SAP_POSTERS). */
   canPostSap: boolean;
+  /** May allow a send to SAP (SAP_APPROVERS); the poster cannot send before that. */
+  canApproveSap?: boolean;
   /** May add users and change PINs (USER_ADMINS: Izik's admin user and Moti). */
   canManageUsers: boolean;
   /** May add counters only (COUNTER_CREATORS), or any user when canManageUsers. */
@@ -94,6 +96,8 @@ export interface Round {
   sapMovedLines: { itemCode: string; warehouse: string; itemName: string; countedQty: number; sapQty: number; stage: 'send' | 'post' }[];
   /** a send to SAP whose answer was lost: SAP is checked before anything else is done with the round */
   sapSendAttemptedAt?: string | null;
+  sapApprovedAt: string | null;
+  sapApprovedBy: string | null;
   /** part of a consolidation: sent to SAP only together with its other rounds */
   consolidationId: number | null;
 }
@@ -108,6 +112,8 @@ export interface Consolidation {
   sapSentAt: string | null;
   sapSentBy: string | null;
   sapSendAttemptedAt: string | null;
+  sapApprovedAt: string | null;
+  sapApprovedBy: string | null;
   sapMovedLines: Round['sapMovedLines'];
 }
 export interface ConsolidationCandidate {
@@ -195,6 +201,8 @@ export interface Meta {
   itemCreate: boolean;
   /** Final step (Inventory Posting) is switched on in the server (SAP_ALLOW_POSTING). */
   sapPosting: boolean;
+  /** an approver must allow every send to SAP */
+  sapApproval?: boolean;
   /** "Print label" next to T/M serials: the lab engine is configured (LABEL_PRINT_URL). */
   labelPrint: boolean;
   reports: Record<string, string>;

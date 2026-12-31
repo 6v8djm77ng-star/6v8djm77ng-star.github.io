@@ -40,10 +40,10 @@ export interface Services {
 export function createServices(
   db: Db,
   sap: SapGateway,
-  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; userAdmins?: string[]; counterCreators?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter; labelDefaultPrinter?: string },
+  cfg: Pick<Config, 'warehouses'> & { allowItemCreate?: boolean; sapPosters?: string[]; sapApprovers?: string[]; userAdmins?: string[]; counterCreators?: string[]; allowPosting?: boolean; notifier?: Notifier; labelPrinter?: LabelPrinter; labelDefaultPrinter?: string },
 ): Services {
-  const users = new UserService(db, cfg.sapPosters, cfg.userAdmins, cfg.counterCreators);
-  const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier });
+  const users = new UserService(db, cfg.sapPosters, cfg.userAdmins, cfg.counterCreators, cfg.sapApprovers);
+  const rounds = new RoundService(db, sap, cfg.warehouses, { allowPosting: cfg.allowPosting, notifier: cfg.notifier, approvalRequired: !!cfg.sapApprovers?.length });
   const counting = new CountingService(db, rounds, sap.lookupReference?.bind(sap));
   const review = new ReviewService(db, rounds, cfg.allowItemCreate ? sap.createItemFromReference?.bind(sap) : undefined);
   const reports = new ReportService(db, rounds, review);
@@ -125,7 +125,7 @@ export async function buildApp(opts: {
     companies: opts.companies ?? [],
     time: new Date().toISOString(),
   }));
-  app.get('/api/meta', anyUser, async (req) => ({ ...(u(req).role === 'manager' && opts.sapDatabases ? { sapDatabases: opts.sapDatabases } : {}), warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, labelPrint: s.labels.enabled, reports: REPORTS }));
+  app.get('/api/meta', anyUser, async (req) => ({ ...(u(req).role === 'manager' && opts.sapDatabases ? { sapDatabases: opts.sapDatabases } : {}), warehouses: s.rounds.warehouses(), sapMode: opts.sapMode, companyName: opts.companyName ?? null, itemCreate: s.review.canCreateItems, sapPosting: s.rounds.postingEnabled, sapApproval: s.rounds.approvalRequired, labelPrint: s.labels.enabled, reports: REPORTS }));
 
   // ---------- labels (lab engine, print only) ----------
   app.get('/api/labels/printers', manager, async () => ({ printers: await s.labels.printers() }));
@@ -323,6 +323,9 @@ export async function buildApp(opts: {
       .parse(req.body);
     return s.rounds.close(u(req), roundId(req), body);
   });
+  // Izik 31.12 (SAP_APPROVERS only): allows the send below, or takes the permission back. Writes nothing to SAP.
+  const approval = z.object({ approved: z.boolean() });
+  app.post('/api/rounds/:id/send-approval', manager, async (req) => s.rounds.approveSend(u(req), roundId(req), approval.parse(req.body).approved));
   // Step 1 (SAP_POSTERS only): open Inventory Counting document in SAP; does not change stock.
   app.post('/api/rounds/:id/send-to-sap', manager, async (req) => s.rounds.sendToSap(u(req), roundId(req)));
   // a document closed by hand in SAP: READ-ONLY check there, then the counts are free again
@@ -366,6 +369,9 @@ export async function buildApp(opts: {
   app.post('/api/consolidations/:id/approve-all-sum', manager, async (req) => s.consolidations.approveAllSum(u(req), consId(req)));
   app.post('/api/consolidations/:id/delete', manager, async (req) => s.consolidations.remove(u(req), consId(req)));
   app.post('/api/consolidations/:id/release-from-sap', manager, async (req) => s.consolidations.release(u(req), consId(req)));
+  app.post('/api/consolidations/:id/send-approval', manager, async (req) =>
+    s.consolidations.approveSend(u(req), consId(req), approval.parse(req.body).approved),
+  );
   // SAP_POSTERS only: ONE open Inventory Counting document for all the rounds; does not change stock.
   app.post('/api/consolidations/:id/send-to-sap', manager, async (req) => s.consolidations.sendToSap(u(req), consId(req)));
 

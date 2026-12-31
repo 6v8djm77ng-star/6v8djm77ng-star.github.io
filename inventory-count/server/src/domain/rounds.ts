@@ -33,6 +33,9 @@ export interface Round {
   sapSendAttemptedAt: string | null;
   /** Part of a consolidation (several rounds -> one SAP counting document). Sent only through it. */
   consolidationId: number | null;
+  /** an approver allowed the send to SAP (Izik 31.12); gone when the round is reopened, consolidated or released */
+  sapApprovedAt: string | null;
+  sapApprovedBy: string | null;
   /** Who counts in this round: everyone assigned to it, and anyone who saved a count in it (Izik 27.12). */
   counters: string[];
 }
@@ -104,13 +107,16 @@ interface RoundRow {
   sap_moved_lines: string | null;
   sap_send_attempted_at: string | null;
   consolidation_id: number | null;
+  sap_approved_at: string | null;
+  sap_approved_by_name: string | null;
 }
 
 const ROUND_SELECT = `SELECT r.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name,
-         up.display_name AS sap_posted_by_name,
+         up.display_name AS sap_posted_by_name, ua.display_name AS sap_approved_by_name,
          (SELECT cr.consolidation_id FROM consolidation_rounds cr WHERE cr.round_id=r.id) AS consolidation_id
        FROM rounds r JOIN users u ON u.id=r.created_by
-       LEFT JOIN users us ON us.id=r.sap_sent_by LEFT JOIN users up ON up.id=r.sap_posted_by`;
+       LEFT JOIN users us ON us.id=r.sap_sent_by LEFT JOIN users up ON up.id=r.sap_posted_by
+       LEFT JOIN users ua ON ua.id=r.sap_approved_by`;
 
 const BUSY_MSG = 'פעולה אחרת על הסבב הזה עדיין בביצוע (למשל שליחה ל-SAP). נסו שוב בעוד רגע.';
 
@@ -125,7 +131,7 @@ export class RoundService {
     private db: Db,
     private sap: SapGateway,
     private allowedWarehouses: { code: string; name: string }[],
-    private opts: { allowPosting?: boolean; notifier?: Notifier } = {},
+    private opts: { allowPosting?: boolean; notifier?: Notifier; approvalRequired?: boolean } = {},
   ) {}
 
   /**
@@ -158,6 +164,10 @@ export class RoundService {
     } finally {
       roundIds.forEach((id) => this.busy.delete(id));
     }
+  }
+
+  get approvalRequired() {
+    return !!this.opts.approvalRequired;
   }
 
   get postingEnabled() {
@@ -213,6 +223,8 @@ export class RoundService {
       sapMovedLines: r.sap_moved_lines ? (JSON.parse(r.sap_moved_lines) as MovedLine[]) : [],
       sapSendAttemptedAt: r.sap_send_attempted_at,
       consolidationId: r.consolidation_id,
+      sapApprovedAt: r.sap_approved_at,
+      sapApprovedBy: r.sap_approved_by_name,
       counters: (
         this.db
           .prepare(
@@ -585,7 +597,7 @@ export class RoundService {
       beforeUpdate?.();
       const info = this.db
         .prepare(
-          `UPDATE rounds SET status=?,
+          `UPDATE rounds SET status=?, sap_approved_at=NULL, sap_approved_by=NULL,
              closed_at = CASE WHEN ?='closed' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END,
              closed_by = CASE WHEN ?='closed' THEN ? ELSE NULL END
            WHERE id=? AND status=? AND sap_sent_at IS NULL`,
@@ -847,7 +859,8 @@ export class RoundService {
       .prepare('INSERT OR IGNORE INTO sap_released_documents (reference, doc_entry, doc_num, released_by) VALUES (?,?,?,?)')
       .run(reference, docEntry, docNum, actor.id);
     const clear = this.db.prepare(
-      `UPDATE rounds SET sap_doc_entry=NULL, sap_doc_num=NULL, sap_sent_at=NULL, sap_sent_by=NULL, sap_moved_lines=NULL, sap_manual_lines=NULL
+      `UPDATE rounds SET sap_doc_entry=NULL, sap_doc_num=NULL, sap_sent_at=NULL, sap_sent_by=NULL, sap_moved_lines=NULL, sap_manual_lines=NULL,
+         sap_approved_at=NULL, sap_approved_by=NULL
        WHERE id=? AND sap_doc_entry=? AND sap_posted_at IS NULL`,
     );
     for (const id of roundIds) {
@@ -905,6 +918,41 @@ export class RoundService {
     });
   }
 
+  /** Throws unless an approver allowed this send (Izik 31.12: counts reached SAP before he had checked them). */
+  assertSendApproved(approvedAt: string | null) {
+    if (this.approvalRequired && !approvedAt) {
+      throw new AppError('CONFLICT', 'ההעברה ל-SAP עוד לא אושרה. הכפתור ייפתח אחרי שמנהל מאשר השידור יאשר במסך הזה. לא נשלח דבר.');
+    }
+  }
+
+  assertApprover(actor: User) {
+    if (!actor.canApproveSap) throw new AppError('FORBIDDEN', 'רק מי שהוגדר בשרת כמאשר שידור יכול לאשר העברה ל-SAP');
+  }
+
+  /** Approver only: allows the poster to send this round, or takes the permission back. Writes nothing to SAP. */
+  async approveSend(actor: User, roundId: number, approved: boolean) {
+    this.assertApprover(actor);
+    return this.exclusive(roundId, async () => {
+      const r = this.get(roundId);
+      if (r.sapSentAt) throw new AppError('CONFLICT', `הסבב כבר הועבר ל-SAP (מסמך ספירה ${r.sapDocNum})`);
+      if (r.consolidationId) throw new AppError('CONFLICT', `הסבב שייך לריכוז ספירות #${r.consolidationId}. האישור ניתן במסך הריכוז.`);
+      const lines = this.sapLines(roundId);
+      if (approved) {
+        if (r.status !== 'closed') throw new AppError('VALIDATION', 'אפשר לאשר העברה ל-SAP רק לסבב סגור');
+        if (lines.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
+        if (lines.some((l) => l.countedQty < 0)) throw new AppError('VALIDATION', 'יש פריטים עם כמות שלילית. יש לתקן אותם לפני האישור.');
+      }
+      this.db
+        .prepare(
+          `UPDATE rounds SET sap_approved_at=CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END, sap_approved_by=CASE WHEN ? THEN ? END
+           WHERE id=?`,
+        )
+        .run(approved ? 1 : 0, approved ? 1 : 0, actor.id, roundId);
+      audit(this.db, actor.id, approved ? 'round.sap_approved' : 'round.sap_approval_removed', 'round', roundId, { lines: lines.length });
+      return { round: this.get(roundId) };
+    });
+  }
+
   async sendToSap(actor: User, roundId: number) {
     this.assertPoster(actor);
     return this.exclusive(roundId, async () => {
@@ -914,6 +962,8 @@ export class RoundService {
       if (round.consolidationId) {
         throw new AppError('CONFLICT', `הסבב שייך לריכוז ספירות #${round.consolidationId}. השליחה ל-SAP נעשית ממסך הריכוז.`);
       }
+      // an earlier send whose answer was lost is looked up in SAP first; nothing new is made without the approval
+      if (!round.sapSendAttemptedAt) this.assertSendApproved(round.sapApprovedAt);
       const all = this.sapLines(roundId);
       if (all.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
       if (all.some((l) => l.countedQty < 0)) {
@@ -931,6 +981,7 @@ export class RoundService {
       // retry created a second one. SAP is asked first; a document of this round is taken over, never repeated.
       const existing = await this.adoptSentDocument(actor, round);
       if (existing) return { ...existing, lines: lines.length, moved: movedLines.length, adopted: true };
+      this.assertSendApproved(round.sapApprovedAt);
       this.db.prepare("UPDATE rounds SET sap_send_attempted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").run(roundId);
       let doc;
       try {

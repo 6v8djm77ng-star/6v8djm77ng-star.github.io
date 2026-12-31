@@ -23,6 +23,7 @@ import { dateTime, num, signed } from '../../format';
 import { tokens } from '../../theme/theme';
 import type { RoundData } from '../RoundPage';
 import { Section } from './OverviewTab';
+import { SendApproval } from '../../components/SendApproval';
 import { ReleaseFromSap } from '../../components/ReleaseFromSap';
 import { useMe, useMeta, useOncePerPress } from '../../hooks';
 
@@ -73,8 +74,8 @@ function FreezeAndClose({ round }: { round: Round }) {
     <Section title="בקרת הקפאה וסגירת הסבב">
       <Stack spacing={2} sx={{ p: 2 }}>
         <Typography variant="body2">
-          המערכת בודקת ב-SAP אם נרשמה תנועת מלאי כלשהי במחסנים {round.warehouses.join(', ')} מאז צילום המצב ({dateTime(round.snapshotAt)}).
-          תנועה כזו אומרת שההשוואה ליתרת SAP כבר לא מדויקת.
+          המערכת בודקת ב-SAP אם נרשמה תנועת מלאי כלשהי במחסנים {round.warehouses.join(', ')} מאז צילום המצב ({dateTime(round.snapshotAt)}). תנועה כזו
+          אומרת שההשוואה ליתרת SAP כבר לא מדויקת.
         </Typography>
         <Box>
           <Button variant="outlined" onClick={() => void check.refetch()} disabled={check.isFetching}>
@@ -104,8 +105,12 @@ function FreezeAndClose({ round }: { round: Round }) {
                       <TableCell>{m.warehouse}</TableCell>
                       <TableCell>{m.itemCode}</TableCell>
                       <TableCell>{m.itemName}</TableCell>
-                      <TableCell align="left" sx={{ fontWeight: 700 }}>{signed(m.qty)}</TableCell>
-                      <TableCell>{m.transType} / {m.baseRef ?? '—'}</TableCell>
+                      <TableCell align="left" sx={{ fontWeight: 700 }}>
+                        {signed(m.qty)}
+                      </TableCell>
+                      <TableCell>
+                        {m.transType} / {m.baseRef ?? '—'}
+                      </TableCell>
                       <TableCell>{dateTime(m.createdAt)}</TableCell>
                     </TableRow>
                   ))}
@@ -244,13 +249,15 @@ function SapTransfer({ round }: { round: Round }) {
     },
   });
   const p = posting.data;
+  // a send whose answer was lost may still be looked up in SAP without an approval
+  const blocked = !!meta?.sapApproval && !round.sapApprovedAt && !round.sapSendAttemptedAt;
 
   return (
     <Section title="העברה ל-SAP">
       <Stack spacing={2} sx={{ p: 2 }}>
         <Typography variant="body2">
-          שני שלבים, רק למשתמש המורשה. <b>שלב 1</b>: מסמך ספירת מלאי ב-SAP, פתוח כטיוטה. הוא לא משנה מלאי.{' '}
-          <b>שלב 2</b>: אחרי אישור סופי, עדכון ספירה (רישום ספירת מלאי) שמעדכן את המלאי במחסנים שנספרו. פריטים שלא נספרו לא נשלחים ולא מתאפסים.
+          שני שלבים, רק למשתמש המורשה. <b>שלב 1</b>: מסמך ספירת מלאי ב-SAP, פתוח כטיוטה. הוא לא משנה מלאי. <b>שלב 2</b>: אחרי אישור סופי, עדכון ספירה
+          (רישום ספירת מלאי) שמעדכן את המלאי במחסנים שנספרו. פריטים שלא נספרו לא נשלחים ולא מתאפסים.
         </Typography>
         {meta?.sapMode === 'mock' && <Alert severity="warning">מצב הדגמה: שום דבר לא נכתב ל-SAP אמיתי.</Alert>}
 
@@ -279,8 +286,6 @@ function SapTransfer({ round }: { round: Round }) {
           </Alert>
         ) : round.status !== 'closed' ? (
           <Alert severity="info">אפשר להעביר ל-SAP רק אחרי סגירת הסבב.</Alert>
-        ) : !poster ? (
-          <Alert severity="info">הסבב סגור וממתין להעברה ל-SAP ע״י המשתמש המורשה. אפשר לבדוק את ההפרשים והדוחות.</Alert>
         ) : (
           <>
             {preview.data && (
@@ -292,20 +297,35 @@ function SapTransfer({ round }: { round: Round }) {
             {preview.data && preview.data.negative > 0 && (
               <Alert severity="error">{num(preview.data.negative)} פריטים עם כמות שלילית. יש לאשר להם כמות לפני ההעברה.</Alert>
             )}
-            <FormControlLabel
-              control={<Checkbox checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />}
-              label="בדקתי את דוח ההפרשים ואני מאשרת ליצור מסמך ספירה פתוח ב-SAP"
-            />
-            {send.error && <Alert severity="error">{send.error instanceof ApiError ? send.error.message : 'ההעברה נכשלה'}</Alert>}
-            <Box>
-              <Button
-                variant="contained"
-                onClick={() => once(send.mutate)}
-                disabled={!confirm || send.isPending || !preview.data || preview.data.negative > 0 || preview.data.lines === 0}
-              >
-                {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
-              </Button>
-            </Box>
+            {meta?.sapApproval && (
+              <SendApproval
+                url={`/api/rounds/${round.id}/send-approval`}
+                approvedAt={round.sapApprovedAt}
+                approvedBy={round.sapApprovedBy}
+                ready={!!preview.data && preview.data.negative === 0 && preview.data.lines > 0}
+                onDone={refresh}
+              />
+            )}
+            {!poster ? (
+              <Alert severity="info">את ההעברה ל-SAP עושה המשתמש המורשה. אפשר לבדוק את ההפרשים והדוחות.</Alert>
+            ) : (
+              <>
+                <FormControlLabel
+                  control={<Checkbox checked={confirm} disabled={blocked} onChange={(e) => setConfirm(e.target.checked)} />}
+                  label="בדקתי את דוח ההפרשים ואני מאשרת ליצור מסמך ספירה פתוח ב-SAP"
+                />
+                {send.error && <Alert severity="error">{send.error instanceof ApiError ? send.error.message : 'ההעברה נכשלה'}</Alert>}
+                <Box>
+                  <Button
+                    variant="contained"
+                    onClick={() => once(send.mutate)}
+                    disabled={!confirm || blocked || send.isPending || !preview.data || preview.data.negative > 0 || preview.data.lines === 0}
+                  >
+                    {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
+                  </Button>
+                </Box>
+              </>
+            )}
           </>
         )}
 
@@ -346,15 +366,16 @@ function SapTransfer({ round }: { round: Round }) {
           <Stack spacing={1.5}>
             {!p.open && <Alert severity="warning">מסמך הספירה {p.docNum} כבר סגור ב-SAP.</Alert>}
             <Typography>
-              יעודכנו <b>{num(p.post.length)}</b> שורות לפי המלאי ב-SAP עכשיו: תוספת <b>{num(p.unitsUp)}</b> יחידות, הורדה <b>{num(p.unitsDown)}</b> יחידות.
+              יעודכנו <b>{num(p.post.length)}</b> שורות לפי המלאי ב-SAP עכשיו: תוספת <b>{num(p.unitsUp)}</b> יחידות, הורדה <b>{num(p.unitsDown)}</b>{' '}
+              יחידות.
             </Typography>
             {p.mismatch.length > 0 && <MismatchLines lines={p.mismatch} docNum={p.docNum} pending />}
             {p.manual.length > 0 && <ManualLines lines={p.manual} docNum={p.docNum} pending />}
             {p.noPrice.length > 0 && <ManualLines lines={p.noPrice} docNum={p.docNum} pending noPrice />}
             {p.moved.length > 0 && (
               <Alert severity="warning">
-                {num(p.moved.length)} פריטים זזו ב-SAP אחרי שמסמך הספירה נוצר (מכירה, קליטה או העברה). הם לא יעודכנו אוטומטית, כדי לא לבטל את
-                התנועה. יש לבדוק ולעדכן אותם ידנית במסמך הספירה {p.docNum}: {p.moved.map((l) => l.itemCode).join(', ')}
+                {num(p.moved.length)} פריטים זזו ב-SAP אחרי שמסמך הספירה נוצר (מכירה, קליטה או העברה). הם לא יעודכנו אוטומטית, כדי לא לבטל את התנועה.
+                יש לבדוק ולעדכן אותם ידנית במסמך הספירה {p.docNum}: {p.moved.map((l) => l.itemCode).join(', ')}
               </Alert>
             )}
             {!p.enabled ? (
@@ -365,8 +386,9 @@ function SapTransfer({ round }: { round: Round }) {
                     <li>Inventory ← Inventory Transactions ← Inventory Counting Transactions ← Inventory Posting.</li>
                     <li>"העתק מ" ← מסמך ספירה {p.docNum}.</li>
                     <li>
-                      לפני "הוסף": למחוק מהמסמך את השורות שברשימות {p.mismatch.length + p.noPrice.length + p.moved.length > 0 ? 'שלמטה' : 'החריגות (אין כרגע)'}.
-                      בפריטים עם מס״ד – לבחור את המס״דים.
+                      לפני "הוסף": למחוק מהמסמך את השורות שברשימות{' '}
+                      {p.mismatch.length + p.noPrice.length + p.moved.length > 0 ? 'שלמטה' : 'החריגות (אין כרגע)'}. בפריטים עם מס״ד – לבחור את
+                      המס״דים.
                     </li>
                     <li>להוסיף, ולחזור לכאן ללחוץ "בדיקה ב-SAP".</li>
                   </Box>
@@ -376,12 +398,8 @@ function SapTransfer({ round }: { round: Round }) {
                     {check.isPending ? 'בודק ב-SAP…' : 'בדיקה ב-SAP: האם המלאי עודכן'}
                   </Button>
                 </Box>
-                {check.data && !check.data.posted && (
-                  <Alert severity="warning">ב-SAP עדיין אין עדכון מלאי ממסמך הספירה {p.docNum}.</Alert>
-                )}
-                {check.error && (
-                  <Alert severity="error">{check.error instanceof ApiError ? check.error.message : 'הבדיקה נכשלה'}</Alert>
-                )}
+                {check.data && !check.data.posted && <Alert severity="warning">ב-SAP עדיין אין עדכון מלאי ממסמך הספירה {p.docNum}.</Alert>}
+                {check.error && <Alert severity="error">{check.error instanceof ApiError ? check.error.message : 'הבדיקה נכשלה'}</Alert>}
               </Stack>
             ) : (
               <>
@@ -445,7 +463,9 @@ function MovedLines({ lines }: { lines: Round['sapMovedLines'] }) {
                 <TableCell>{l.itemCode}</TableCell>
                 <TableCell>{l.itemName}</TableCell>
                 <TableCell align="left">{num(l.sapQty)}</TableCell>
-                <TableCell align="left" sx={{ fontWeight: 700 }}>{num(l.countedQty)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>
+                  {num(l.countedQty)}
+                </TableCell>
                 <TableCell>{l.stage === 'send' ? 'לפני מסמך הספירה' : 'לפני עדכון המלאי'}</TableCell>
               </TableRow>
             ))}
@@ -471,13 +491,13 @@ function ManualLines({
     <Stack spacing={1}>
       {noPrice ? (
         <Alert severity="warning">
-          ל-{num(lines.length)} פריטים עם הפרש אין מחיר ב-SAP, ו-SAP לא מעדכן מלאי בלי מחיר. הם {pending ? 'לא יעודכנו' : 'לא עודכנו'}{' '}
-          אוטומטית. יש לקבוע להם מחיר ולעדכן ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
+          ל-{num(lines.length)} פריטים עם הפרש אין מחיר ב-SAP, ו-SAP לא מעדכן מלאי בלי מחיר. הם {pending ? 'לא יעודכנו' : 'לא עודכנו'} אוטומטית. יש
+          לקבוע להם מחיר ולעדכן ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
         </Alert>
       ) : (
         <Alert severity="warning">
-          {num(lines.length)} פריטים עם מס״ד והפרש {pending ? 'לא יעודכנו אוטומטית' : 'לא עודכנו אוטומטית'}: ב-SAP צריך לבחור אילו מס״דים
-          נכנסים או יוצאים. יש לעדכן אותם ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
+          {num(lines.length)} פריטים עם מס״ד והפרש {pending ? 'לא יעודכנו אוטומטית' : 'לא עודכנו אוטומטית'}: ב-SAP צריך לבחור אילו מס״דים נכנסים או
+          יוצאים. יש לעדכן אותם ידנית ב-SAP מתוך מסמך הספירה {docNum ?? ''}.
         </Alert>
       )}
       <Box sx={{ overflowX: 'auto', border: `1px solid ${tokens.line}`, borderRadius: 2 }}>
@@ -500,7 +520,9 @@ function ManualLines({
                 <TableCell>{l.itemName ?? ''}</TableCell>
                 <TableCell align="left">{num(l.inWhsQty)}</TableCell>
                 <TableCell align="left">{num(l.countedQty)}</TableCell>
-                <TableCell align="left" sx={{ fontWeight: 700 }}>{signed(l.variance)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>
+                  {signed(l.variance)}
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -548,7 +570,9 @@ function MismatchLines({
                 <TableCell>{l.itemCode}</TableCell>
                 <TableCell>{l.itemName ?? ''}</TableCell>
                 <TableCell align="left">{num(l.snapshotQty ?? 0)}</TableCell>
-                <TableCell align="left" sx={{ fontWeight: 700 }}>{num(l.inWhsQty)}</TableCell>
+                <TableCell align="left" sx={{ fontWeight: 700 }}>
+                  {num(l.inWhsQty)}
+                </TableCell>
                 <TableCell align="left">{num(l.countedQty)}</TableCell>
               </TableRow>
             ))}

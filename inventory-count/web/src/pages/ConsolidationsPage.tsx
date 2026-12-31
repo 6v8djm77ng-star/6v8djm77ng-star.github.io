@@ -29,6 +29,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, type Consolidation, type ConsolidationCandidate, type ConsolidationView } from '../api/client';
 import { ConsolidatedItems } from '../components/ConsolidatedItems';
+import { SendApproval } from '../components/SendApproval';
 import { ReleaseFromSap } from '../components/ReleaseFromSap';
 import { EmptyState } from '../components/ui';
 import { dateTime, num } from '../format';
@@ -250,6 +251,7 @@ export function ConsolidationPage() {
   const { consolidation: c, overlaps, pendingOverlaps, totalLines, negative } = q.data;
   const sent = !!c.sapSentAt;
   const editable = !sent && !c.sapSendAttemptedAt;
+  const blocked = !!meta?.sapApproval && !c.sapApprovedAt && !c.sapSendAttemptedAt;
 
   return (
     <Stack spacing={2.5}>
@@ -404,8 +406,6 @@ export function ConsolidationPage() {
                 }}
               />
             </>
-          ) : !poster ? (
-            <Alert severity="info">ההעברה ל-SAP נעשית ע״י המשתמש המורשה. אפשר כבר לאשר את הפריטים שנספרו ביותר מסבב אחד.</Alert>
           ) : (
             <>
               <Typography>
@@ -419,20 +419,35 @@ export function ConsolidationPage() {
                   שליחה קודמת לא הסתיימה בבירור. בלחיצה, המערכת תבדוק קודם ב-SAP אם המסמך כבר נוצר, ולא תיצור מסמך שני.
                 </Alert>
               )}
-              <FormControlLabel
-                control={<Checkbox checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />}
-                label="בדקתי את הריכוז ואני מאשרת ליצור מסמך ספירה פתוח אחד ב-SAP"
-              />
-              {send.error && <Alert severity="error">{errText(send.error, 'ההעברה נכשלה')}</Alert>}
-              <Box>
-                <Button
-                  variant="contained"
-                  onClick={() => once(send.mutate)}
-                  disabled={!confirm || send.isPending || pendingOverlaps > 0 || negative > 0}
-                >
-                  {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
-                </Button>
-              </Box>
+              {meta?.sapApproval && (
+                <SendApproval
+                  url={`/api/consolidations/${id}/send-approval`}
+                  approvedAt={c.sapApprovedAt}
+                  approvedBy={c.sapApprovedBy}
+                  ready={pendingOverlaps === 0 && negative === 0 && totalLines > 0}
+                  onDone={refreshAll}
+                />
+              )}
+              {!poster ? (
+                <Alert severity="info">את ההעברה ל-SAP עושה המשתמש המורשה. אפשר כבר לאשר את הפריטים שנספרו ביותר מסבב אחד.</Alert>
+              ) : (
+                <>
+                  <FormControlLabel
+                    control={<Checkbox checked={confirm} disabled={blocked} onChange={(e) => setConfirm(e.target.checked)} />}
+                    label="בדקתי את הריכוז ואני מאשרת ליצור מסמך ספירה פתוח אחד ב-SAP"
+                  />
+                  {send.error && <Alert severity="error">{errText(send.error, 'ההעברה נכשלה')}</Alert>}
+                  <Box>
+                    <Button
+                      variant="contained"
+                      onClick={() => once(send.mutate)}
+                      disabled={!confirm || blocked || send.isPending || pendingOverlaps > 0 || negative > 0}
+                    >
+                      {send.isPending ? 'יוצר מסמך ב-SAP…' : 'העברה ל-SAP כטיוטה'}
+                    </Button>
+                  </Box>
+                </>
+              )}
             </>
           )}
         </Stack>

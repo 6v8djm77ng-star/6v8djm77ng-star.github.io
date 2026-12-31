@@ -12,6 +12,8 @@ export interface User {
   active: boolean;
   /** May transfer closed rounds to SAP. Comes from the server's configuration (SAP_POSTERS), not from the app. */
   canPostSap: boolean;
+  /** May allow a send to SAP (SAP_APPROVERS). The poster cannot send before that. */
+  canApproveSap: boolean;
   /** May add users and change their PINs and roles (Izik 19.12: only Izik's admin user and Moti; USER_ADMINS). */
   canManageUsers: boolean;
   /** May add counters (user admins, and COUNTER_CREATORS who may do nothing else with users). */
@@ -38,13 +40,14 @@ interface Row {
   active: number;
   pin_hash: string;
 }
-const userMapper = (posters: Set<string>, admins: Set<string>, creators: Set<string>) => (r: Row): User => ({
+const userMapper = (posters: Set<string>, admins: Set<string>, creators: Set<string>, approvers: Set<string>) => (r: Row): User => ({
   id: r.id,
   username: r.username,
   displayName: r.display_name,
   role: r.role,
   active: !!r.active,
   canPostSap: r.role === 'manager' && posters.has(r.username.toLowerCase()),
+  canApproveSap: r.role === 'manager' && approvers.has(r.username.toLowerCase()),
   canManageUsers: r.role === 'manager' && admins.has(r.username.toLowerCase()),
   canAddCounters: r.role === 'manager' && (admins.has(r.username.toLowerCase()) || creators.has(r.username.toLowerCase())),
 });
@@ -56,6 +59,7 @@ export class UserService {
   private posters: Set<string>;
   private admins: Set<string>;
   private creators: Set<string>;
+  private approvers: Set<string>;
   private userFails = new Map<string, { count: number; since: number }>();
   private selfPinFails = new Map<number, number>();
   private dummyHash: Promise<string> | null = null;
@@ -64,11 +68,13 @@ export class UserService {
     sapPosters: string[] = [],
     userAdmins: string[] = ['admin', 'moti'],
     counterCreators: string[] = [],
+    sapApprovers: string[] = [],
   ) {
     this.posters = new Set(sapPosters.map((s) => s.toLowerCase()));
     this.admins = new Set(userAdmins.map((s) => s.toLowerCase()));
     this.creators = new Set(counterCreators.map((s) => s.toLowerCase()));
-    this.toUser = userMapper(this.posters, this.admins, this.creators);
+    this.approvers = new Set(sapApprovers.map((s) => s.toLowerCase()));
+    this.toUser = userMapper(this.posters, this.admins, this.creators, this.approvers);
   }
 
   /** null actor = the server itself (bootstrap, server tools): trusted, no app-level permission check */
@@ -105,8 +111,8 @@ export class UserService {
     }
     validatePin(input.pin, !!actor && input.role === 'manager');
     // The SAP poster's account is opened on the server only, so no one can open "maly" for himself (review 19.12).
-    if (actor && this.posters.has(username.toLowerCase())) {
-      throw new AppError('FORBIDDEN', 'משתמש שמורשה לעדכן את SAP נפתח רק בשרת, לא מהמסך');
+    if (actor && (this.posters.has(username.toLowerCase()) || this.approvers.has(username.toLowerCase()))) {
+      throw new AppError('FORBIDDEN', 'משתמש שמורשה לעדכן את SAP או לאשר שידור נפתח רק בשרת, לא מהמסך');
     }
     if (!/^[A-Za-z0-9._-]{2,32}$/.test(username)) {
       throw new AppError('VALIDATION', 'שם משתמש: 2–32 תווים באנגלית, ספרות, נקודה, מקף או קו תחתון');
@@ -145,7 +151,8 @@ export class UserService {
       // Nobody takes over the SAP poster or the other user admin by resetting a PIN (review 19.12).
       // by NAME, not by role (second review 19.12: a counter named maly was promoted and got the poster's rights)
       const isPoster = this.posters.has(u.username.toLowerCase());
-      const isAdmin = this.admins.has(u.username.toLowerCase());
+      // an approver is guarded like a user admin: nobody becomes him by resetting his PIN
+      const isAdmin = this.admins.has(u.username.toLowerCase()) || this.approvers.has(u.username.toLowerCase());
       if (isPoster && (input.pin || (input.role && input.role !== u.role))) {
         throw new AppError('FORBIDDEN', 'את הקוד וההרשאה של המשתמש המורשה ל-SAP אפשר לשנות רק בשרת או על ידה עצמה');
       }

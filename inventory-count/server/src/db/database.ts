@@ -279,6 +279,13 @@ const migrations: string[] = [
     PRIMARY KEY (reference, doc_entry)
   );
   `,
+  // v14 (Izik 31.12): the SAP poster sends a round or a consolidation only after an approver (SAP_APPROVERS) allowed it.
+  `
+  ALTER TABLE rounds ADD COLUMN sap_approved_at TEXT;
+  ALTER TABLE rounds ADD COLUMN sap_approved_by INTEGER REFERENCES users(id);
+  ALTER TABLE consolidations ADD COLUMN sap_approved_at TEXT;
+  ALTER TABLE consolidations ADD COLUMN sap_approved_by INTEGER REFERENCES users(id);
+  `,
 ];
 
 export function openDatabase(path: string): Db {

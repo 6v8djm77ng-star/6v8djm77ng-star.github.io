@@ -73,6 +73,9 @@ export interface Consolidation {
   sapSentAt: string | null;
   sapSentBy: string | null;
   sapSendAttemptedAt: string | null;
+  /** an approver allowed the send to SAP; gone when a decision in the consolidation changes */
+  sapApprovedAt: string | null;
+  sapApprovedBy: string | null;
   sapMovedLines: MovedLine[];
 }
 
@@ -86,11 +89,15 @@ interface Row {
   sap_sent_at: string | null;
   sap_sent_by_name: string | null;
   sap_send_attempted_at: string | null;
+  sap_approved_at: string | null;
+  sap_approved_by_name: string | null;
   sap_moved_lines: string | null;
 }
 
-const SELECT = `SELECT c.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name
-  FROM consolidations c JOIN users u ON u.id=c.created_by LEFT JOIN users us ON us.id=c.sap_sent_by`;
+const SELECT = `SELECT c.*, u.display_name AS created_by_name, us.display_name AS sap_sent_by_name,
+    ua.display_name AS sap_approved_by_name
+  FROM consolidations c JOIN users u ON u.id=c.created_by LEFT JOIN users us ON us.id=c.sap_sent_by
+    LEFT JOIN users ua ON ua.id=c.sap_approved_by`;
 
 /** The consolidation's mark in SAP (Reference2, 11 characters at most); rounds use IC#<id>. */
 export function consolidationReference(id: number) {
@@ -146,6 +153,8 @@ export class ConsolidationService {
       sapSentAt: r.sap_sent_at,
       sapSentBy: r.sap_sent_by_name,
       sapSendAttemptedAt: r.sap_send_attempted_at,
+      sapApprovedAt: r.sap_approved_at,
+      sapApprovedBy: r.sap_approved_by_name,
       sapMovedLines: r.sap_moved_lines ? (JSON.parse(r.sap_moved_lines) as MovedLine[]) : [],
     };
   }
@@ -167,6 +176,9 @@ export class ConsolidationService {
       const cid = Number(this.db.prepare('INSERT INTO consolidations (name, created_by) VALUES (?,?)').run(name, actor.id).lastInsertRowid);
       const ins = this.db.prepare('INSERT INTO consolidation_rounds (consolidation_id, round_id) VALUES (?,?)');
       ids.forEach((rid) => ins.run(cid, rid));
+      // from here on the approval is of the consolidation, not of each round
+      const clear = this.db.prepare('UPDATE rounds SET sap_approved_at=NULL, sap_approved_by=NULL WHERE id=?');
+      ids.forEach((rid) => clear.run(rid));
       return cid;
     })();
     audit(this.db, actor.id, 'consolidation.create', 'consolidation', id, { name, roundIds: ids });
@@ -376,6 +388,30 @@ export class ConsolidationService {
     return c;
   }
 
+  /** What was approved has changed: the approver looks again. */
+  private clearApproval(id: number) {
+    this.db.prepare('UPDATE consolidations SET sap_approved_at=NULL, sap_approved_by=NULL WHERE id=?').run(id);
+  }
+
+  /** Approver only (Izik 31.12): allows the poster to send this consolidation, or takes it back. Writes nothing to SAP. */
+  approveSend(actor: User, id: number, approved: boolean) {
+    this.rounds.assertApprover(actor);
+    if (this.busy.has(id)) throw new AppError('CONFLICT', 'השליחה של הריכוז ל-SAP עדיין בביצוע');
+    const c = this.get(id);
+    if (c.sapSentAt) throw new AppError('CONFLICT', `הריכוז כבר הועבר ל-SAP (מסמך ספירה ${c.sapDocNum})`);
+    const v = this.view(id);
+    if (approved) {
+      if (v.totalLines === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
+      if (v.pendingOverlaps > 0) throw new AppError('VALIDATION', `${v.pendingOverlaps} פריטים נספרו ביותר מסבב אחד ועדיין לא אושרו.`);
+      if (v.negative > 0) throw new AppError('VALIDATION', 'יש פריטים עם כמות שלילית. יש לתקן אותם בסבב לפני האישור.');
+      this.db
+        .prepare("UPDATE consolidations SET sap_approved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), sap_approved_by=? WHERE id=?")
+        .run(actor.id, id);
+    } else this.clearApproval(id);
+    audit(this.db, actor.id, approved ? 'consolidation.sap_approved' : 'consolidation.sap_approval_removed', 'consolidation', id, { lines: v.totalLines });
+    return this.view(id);
+  }
+
   /** Manager's decision for an item counted in several rounds: 'sum', or the id of the round whose count is right. */
   choose(actor: User, id: number, input: { warehouse: string; itemCode: string; source: string }) {
     this.assertEditable(id);
@@ -391,6 +427,7 @@ export class ConsolidationService {
            approved_by=excluded.approved_by, approved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
       )
       .run(id, input.warehouse, input.itemCode, input.source, actor.id);
+    this.clearApproval(id);
     audit(this.db, actor.id, 'consolidation.choose', 'consolidation', id, input);
     return this.view(id);
   }
@@ -403,6 +440,7 @@ export class ConsolidationService {
       'INSERT OR IGNORE INTO consolidation_choices (consolidation_id, warehouse, item_code, source, approved_by) VALUES (?,?,?,?,?)',
     );
     this.db.transaction(() => pending.forEach((l) => ins.run(id, l.warehouse, l.itemCode, 'sum', actor.id)))();
+    if (pending.length) this.clearApproval(id);
     audit(this.db, actor.id, 'consolidation.approve_all_sum', 'consolidation', id, { items: pending.length });
     return this.view(id);
   }
@@ -478,6 +516,7 @@ export class ConsolidationService {
           const r = this.rounds.get(rid);
           if (r.sapSentAt || r.sapSendAttemptedAt) throw new AppError('CONFLICT', `סבב #${r.id} כבר נשלח ל-SAP בנפרד. יש לבטל את הריכוז.`);
         }
+        if (!c.sapSendAttemptedAt) this.rounds.assertSendApproved(c.sapApprovedAt);
         const all = this.lines(id);
         if (all.length === 0) throw new AppError('VALIDATION', 'אין פריטים לשליחה');
         const pending = all.filter((l) => l.choice === null).length;
@@ -507,6 +546,7 @@ export class ConsolidationService {
 
         const existing = await this.adoptSent(actor, c);
         if (existing) return { ...existing, lines: lines.length, moved: movedLines.length, adopted: true };
+        this.rounds.assertSendApproved(c.sapApprovedAt);
         this.db.prepare("UPDATE consolidations SET sap_send_attempted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").run(id);
 
         let doc;
