@@ -193,7 +193,7 @@ function FinishPanel({ roundId, finishedAt }: { roundId: number; finishedAt: str
   );
 }
 
-type Panel = { kind: 'idle' } | { kind: 'item'; item: BlindItem } | { kind: 'exception'; code: string };
+type Panel = { kind: 'idle' } | { kind: 'item'; item: BlindItem } | { kind: 'exception'; code: string; item?: BlindItem };
 
 function CountWorkspace({
   ctx,
@@ -501,6 +501,7 @@ function CountWorkspace({
             disabled={!!blocked || (ctx.status === 'review' && !panel.item.recountRequested)}
             warehouseParam={user.role === 'manager' ? ctx.warehouse : undefined}
             onCancel={() => (setPanel({ kind: 'idle' }), focusScan())}
+            onException={ctx.status === 'open' ? (serial) => setPanel({ kind: 'exception', code: serial, item: panel.item }) : undefined}
             // Straight back to scanning the next item; the result stays visible in a compact strip.
             onSaved={afterSave}
             onQueue={(body, label) => {
@@ -513,7 +514,9 @@ function CountWorkspace({
         {panel.kind === 'exception' && (
           <ExceptionForm
             ctx={ctx}
+            key={panel.code}
             initialCode={panel.code}
+            item={panel.item}
             online={online}
             warehouseParam={user.role === 'manager' ? ctx.warehouse : undefined}
             onDone={() => (setPanel({ kind: 'idle' }), setNotFound(null), focusScan())}
@@ -603,6 +606,7 @@ function ItemEntry({
   disabled,
   warehouseParam,
   onCancel,
+  onException,
   onSaved,
   onQueue,
 }: {
@@ -612,6 +616,8 @@ function ItemEntry({
   disabled: boolean;
   warehouseParam?: string;
   onCancel: () => void;
+  /** Shay 31.12: a label SAP does not know, typed inside its item - straight to the exception form, already filled. */
+  onException?: (serial: string) => void;
   onSaved: (r: CountResult) => void;
   /** No connection: the count waits on the phone (outbox) and is sent later with the same action id. */
   onQueue: (body: Record<string, unknown>, label: string) => void;
@@ -748,6 +754,7 @@ function ItemEntry({
               value={serial}
               onChange={(e) => {
                 setSerial(e.target.value.toUpperCase().slice(0, 64));
+                if (save.error) save.reset();
                 actionId.current = uuid();
               }}
               disabled={disabled}
@@ -842,6 +849,11 @@ function ItemEntry({
           <Alert severity="error" action={save.error instanceof ApiError && save.error.isNetwork ? <Button color="inherit" onClick={() => save.mutate()}>נסו שוב</Button> : undefined}>
             {save.error instanceof ApiError ? save.error.message : 'השמירה נכשלה'}
           </Alert>
+        )}
+        {serialMode && onException && save.error instanceof ApiError && save.error.code === 'NOT_FOUND' && serial.trim() && (
+          <Button variant="outlined" color="warning" size="large" startIcon={<ReportProblemOutlined />} onClick={() => onException(serial.trim())}>
+            דיווח על {serial.trim()} כפריט חריג
+          </Button>
         )}
 
         <Button
@@ -1172,24 +1184,27 @@ function ItemList({
 function ExceptionForm({
   ctx,
   initialCode,
+  item,
   online,
   warehouseParam,
   onDone,
 }: {
   ctx: Ctx;
   initialCode: string;
+  /** Opened from an item's own page: initialCode is the serial SAP does not know. */
+  item?: BlindItem;
   online: boolean;
   warehouseParam?: string;
   onDone: () => void;
 }) {
-  const looksLikeBarcode = /^\d{8,14}$/.test(initialCode);
+  const looksLikeBarcode = !item && /^\d{8,14}$/.test(initialCode);
   // T/M units (warehouse 3) are typed by their manufacturer serial: one serial = one unit.
-  const looksLikeSerial = /^[TM]\d{3,}$/i.test(initialCode);
+  const looksLikeSerial = !!item || /^[TM]\d{3,}$/i.test(initialCode);
   const [form, setForm] = useState({
-    code: looksLikeBarcode || looksLikeSerial ? '' : initialCode,
+    code: item ? item.itemCode : looksLikeBarcode || looksLikeSerial ? '' : initialCode,
     barcode: looksLikeBarcode ? initialCode : '',
     serial: looksLikeSerial ? initialCode.toUpperCase() : '',
-    description: '',
+    description: item?.itemName ?? '',
     qty: looksLikeSerial ? '1' : '',
     notes: '',
   });
