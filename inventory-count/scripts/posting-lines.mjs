@@ -11,13 +11,24 @@ const H = await Q(`SELECT H.*, U.U_NAME AS WhoName FROM OIQR H WITH (NOLOCK) LEF
 if (!H.length) console.log('no stock postings since that date');
 for (const h of H) {
   const L = await Q(`SELECT L.*, I.ItemName AS NameNow, W.OnHand AS StockNow FROM IQR1 L WITH (NOLOCK) LEFT JOIN OITM I WITH (NOLOCK) ON I.ItemCode=L.ItemCode LEFT JOIN OITW W WITH (NOLOCK) ON W.ItemCode=L.ItemCode AND W.WhsCode=L.WhsCode WHERE L.DocEntry=${N(h.DocEntry)}`);
-  const d = (x) => N(x.CountQty) - N(x.InWhsQty); const ch = L.filter((x) => d(x)).sort((a, b) => Math.abs(d(b)) - Math.abs(d(a)));
-  console.log(`== stock posting ${h.DocNum} | by ${h.WhoName ?? h.UserSign} | created ${day(h.CreateDate)} time ${h.CreateTS ?? h.CreateTime ?? '?'} | posting date ${day(h.DocDate ?? h.PostDate)} | from counting ${[...new Set(L.map((x) => x.BaseEntry))].join(', ')} | warehouses ${[...new Set(L.map((x) => x.WhsCode))].join(', ')}`);
-  console.log(`   lines ${L.length} | changed the stock ${ch.length} | units added ${ch.filter((x) => d(x) > 0).reduce((a, x) => a + d(x), 0)} | units removed ${ch.filter((x) => d(x) < 0).reduce((a, x) => a - d(x), 0)}`);
-  const rounds = db.prepare('SELECT id FROM rounds WHERE sap_doc_entry IN (SELECT value FROM json_each(?))').all(JSON.stringify([...new Set(L.map((x) => N(x.BaseEntry)))])).map((x) => x.id);
-  const app = (x) => rounds.map((r) => [r, db.prepare("SELECT SUM(qty) q FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved' AND type IN ('count','correction')").get(r, x.WhsCode, x.ItemCode).q]).filter((v) => v[1] != null).map((v) => `r${v[0]}=${v[1]}`).join(' ') || 'not counted';
-  for (const x of ch.slice(0, 80)) console.log(`   ${x.ItemCode} whs ${x.WhsCode} | before ${N(x.InWhsQty)} -> after ${N(x.CountQty)} | ${d(x) > 0 ? '+' : ''}${d(x)} | app: ${app(x)} | SAP now ${N(x.StockNow)} | ${x.NameNow ?? ''}`);
-  if (ch.length > 80) console.log(`   ... ${ch.length - 80} more`);
-  if (L[0] && !('CountQty' in L[0] && 'InWhsQty' in L[0])) console.log('columns: ' + Object.keys(L[0]).join(','));
+  if (L[0] && !('CountQty' in L[0] && 'OnHandBef' in L[0] && 'Quantity' in L[0])) { console.log('UNEXPECTED COLUMNS - no result: ' + Object.keys(L[0]).join(',')); continue; }
+  const d = (x) => N(x.CountQty) - N(x.OnHandBef); const abs = (a, b) => Math.abs(d(b)) - Math.abs(d(a)); const ch = L.filter((x) => d(x)).sort(abs);
+  const sum = (l, f) => Math.round(l.reduce((a, x) => a + f(x), 0) * 100) / 100;
+  const base = [...new Set(L.map((x) => N(x.BaseEntry)))];
+  const rounds = db.prepare('SELECT id FROM rounds WHERE sap_doc_entry IN (SELECT value FROM json_each(?))').all(JSON.stringify(base)).map((x) => x.id);
+  const q = db.prepare("SELECT SUM(qty) q FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved' AND type IN ('count','correction')");
+  const cnt = (x) => rounds.map((r) => q.get(r, x.WhsCode, x.ItemCode).q).filter((v) => v != null);
+  const app = (x) => { const c = cnt(x); return c.length ? c.reduce((a, v) => a + v, 0) : null; };
+  console.log(`== stock posting ${h.DocNum} | by ${h.WhoName ?? h.UserSign} | created ${day(h.CreateDate)} | posting date ${day(h.DocDate)} | from counting ${base.join(', ')} | rounds ${rounds.join(', ') || 'none'} | warehouses ${[...new Set(L.map((x) => x.WhsCode))].join(', ')}`);
+  console.log(`   lines ${L.length} | not changed ${L.length - ch.length} | changed ${ch.length} | units added ${sum(ch.filter((x) => d(x) > 0), d)} | units removed ${-sum(ch.filter((x) => d(x) < 0), d)} | value ${sum(L, (x) => N(x.PostValueL))}`);
+  const bad = L.filter((x) => Math.abs(d(x) - N(x.Quantity)) > 0.001); console.log(`   check: lines where SAP's own difference is not count minus before: ${bad.length}${bad[0] ? ' e.g. ' + bad.slice(0, 5).map((x) => `${x.ItemCode} before ${N(x.OnHandBef)} count ${N(x.CountQty)} qty ${N(x.Quantity)}`).join('; ') : ''}`);
+  const line = (x) => console.log(`   ${x.ItemCode} | before ${N(x.OnHandBef)} -> ${N(x.CountQty)} | ${d(x) > 0 ? '+' : ''}${d(x)} | app ${app(x) ?? 'not counted'} | SAP now ${N(x.StockNow)} | ${x.NameNow ?? ''}`);
+  const pr = (t, l, n) => { console.log(`-- ${t}: ${l.length} lines, ${sum(l, (x) => Math.abs(d(x)))} units${l.length > n ? ` (first ${n})` : ''}`); l.slice(0, n).forEach(line); };
+  pr('ZEROED although SAP had stock and the app did not count it', ch.filter((x) => !N(x.CountQty) && app(x) == null), 60);
+  pr('zeroed, counted as 0 in the app', ch.filter((x) => !N(x.CountQty) && app(x) != null), 30);
+  pr('posted quantity is not the app count', L.filter((x) => app(x) != null && app(x) !== N(x.CountQty)), 30);
+  pr('stock value 0 on a changed line', ch.filter((x) => !N(x.PostValueL)), 10);
+  pr('biggest increases', ch.filter((x) => d(x) > 0), 15);
+  pr('biggest decreases', ch.filter((x) => d(x) < 0), 25);
 }
 await p.close();
