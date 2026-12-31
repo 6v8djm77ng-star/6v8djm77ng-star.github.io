@@ -1,0 +1,30 @@
+// READ-ONLY: items a stock posting set to zero without a count, next to another warehouse; and zero lines in open counting documents.
+// Usage: node zeroed.mjs <posting number> <other warehouse> <csv path>
+import { pathToFileURL } from 'node:url'; import path from 'node:path'; import { writeFileSync } from 'node:fs';
+const { loadDotEnv } = await import(pathToFileURL(path.resolve('dist/env.js')).href); loadDotEnv();
+const sql = (await import('mssql')).default; const D = (await import('better-sqlite3')).default; const e = process.env;
+const [P, W, csv] = process.argv.slice(2); if (!/^\d+$/.test(P) || !/^\w{1,8}$/.test(W) || !csv) throw new Error('bad arguments');
+const db = new D('data/inventory.db', { readonly: true });
+const p = await new sql.ConnectionPool({ server: e.SAP_SQL_SERVER, database: e.SAP_SQL_DATABASE, user: e.SAP_SQL_USER, password: e.SAP_SQL_PASSWORD, requestTimeout: 60000, options: { encrypt: e.SAP_SQL_ENCRYPT === 'true', trustServerCertificate: true, readOnlyIntent: true } }).connect();
+const Q = async (q) => (await p.request().query(q)).recordset; const N = (v) => Number(v ?? 0);
+const L = await Q(`SELECT L.ItemCode i, L.WhsCode w, L.OnHandBef b, L.CountQty c, L.BaseEntry e, I.ItemName n, X.OnHand o FROM OIQR H WITH (NOLOCK) JOIN IQR1 L WITH (NOLOCK) ON L.DocEntry=H.DocEntry LEFT JOIN OITM I WITH (NOLOCK) ON I.ItemCode=L.ItemCode LEFT JOIN OITW X WITH (NOLOCK) ON X.ItemCode=L.ItemCode AND X.WhsCode='${W}' WHERE H.DocNum=${P}`);
+const base = [...new Set(L.map((x) => N(x.e)))]; const R = db.prepare('SELECT id FROM rounds WHERE sap_doc_entry IN (SELECT value FROM json_each(?))').all(JSON.stringify(base)).map((x) => x.id);
+const cq = db.prepare("SELECT SUM(qty) q FROM count_actions WHERE round_id=? AND warehouse=? AND item_code=? AND status='saved' AND type IN ('count','correction')");
+const oq = db.prepare("SELECT SUM(c.qty) q FROM count_actions c WHERE c.warehouse=? AND c.item_code=? AND c.status='saved' AND c.type IN ('count','correction')");
+const Z = L.filter((x) => !N(x.c) && N(x.b) > 0 && !R.some((r) => cq.get(r, x.w, x.i).q != null)).map((x) => { const k = oq.get(W, x.i).q; return { i: x.i, n: x.n ?? '', b: N(x.b), o: N(x.o), k, extra: k == null ? null : N(k) - N(x.o) }; }).sort((a, b) => b.b - a.b);
+const g = { found: Z.filter((x) => x.extra != null && x.extra >= x.b * 0.8), part: Z.filter((x) => x.extra != null && x.extra > 0 && x.extra < x.b * 0.8), no: Z.filter((x) => x.extra != null && x.extra <= 0), un: Z.filter((x) => x.k == null) };
+const u = (l) => l.reduce((a, x) => a + x.b, 0);
+console.log(`===== ${e.SAP_SQL_DATABASE} stock posting ${P}: zeroed without a count ${Z.length} items, ${u(Z)} units`);
+console.log(`surplus in warehouse ${W} covers it (probably moved there): ${g.found.length} items, ${u(g.found)} units`);
+console.log(`surplus in warehouse ${W} covers part of it: ${g.part.length} items, ${u(g.part)} units`);
+console.log(`counted in warehouse ${W}, no surplus: ${g.no.length} items, ${u(g.no)} units`);
+console.log(`not counted in warehouse ${W} either: ${g.un.length} items, ${u(g.un)} units`);
+for (const [t, l] of [['covered', g.found], ['part', g.part]]) for (const x of l.slice(0, 20)) console.log(`   ${t}: ${x.i} zeroed ${x.b} | whs ${W}: counted ${x.k}, SAP ${x.o}, surplus ${x.extra} | ${x.n}`);
+const c = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const label = (x) => Object.keys(g).find((k) => g[k].includes(x));
+writeFileSync(csv, '\ufeff' + [['item', 'name', 'zeroed', `SAP_${W}`, `counted_${W}`, `surplus_${W}`, 'group'], ...Z.map((x) => [x.i, x.n, x.b, x.o, x.k, x.extra, label(x)])].map((r) => r.map(c).join(',')).join('\r\n'));
+console.log(`full list: ${csv}`);
+console.log('== OPEN counting documents: lines with 0 while SAP has stock');
+for (const x of await Q("SELECT H.DocNum d, COUNT(*) n, SUM(CASE WHEN L.CountQty=0 AND L.Counted='Y' AND W.OnHand>0 THEN 1 ELSE 0 END) z, SUM(CASE WHEN L.CountQty=0 AND L.Counted='Y' AND W.OnHand>0 THEN W.OnHand ELSE 0 END) q FROM OINC H WITH (NOLOCK) JOIN INC1 L WITH (NOLOCK) ON L.DocEntry=H.DocEntry LEFT JOIN OITW W WITH (NOLOCK) ON W.ItemCode=L.ItemCode AND W.WhsCode=L.WhsCode WHERE H.Status='O' GROUP BY H.DocNum ORDER BY H.DocNum")) console.log(`   document ${x.d}: lines ${x.n} | zero lines ${N(x.z)} | units that would vanish ${N(x.q)}`);
+console.log('== all stock postings since 22.12'); for (const x of await Q("SELECT DocNum d, DocDate t FROM OIQR WITH (NOLOCK) WHERE CreateDate>='20261222' ORDER BY DocEntry")) console.log(`   ${x.d} posting date ${new Date(x.t).toISOString().slice(0, 10)}`);
+await p.close();
+console.log('DONE (SAP and the app were only read)');
