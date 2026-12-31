@@ -1,4 +1,4 @@
-// READ-ONLY: final comparison of a warehouse's counting rounds with SAP. Usage: node count-final.mjs <csv prefix> <warehouses> <counting document numbers>
+// READ-ONLY: final comparison of a warehouse's counting rounds with SAP. Usage: node count-final.mjs <csv prefix> <warehouses> <counting document numbers, or since:yyyy-mm-dd for all of them>
 import { pathToFileURL } from 'node:url'; import path from 'node:path'; import { writeFileSync } from 'node:fs';
 const { loadDotEnv } = await import(pathToFileURL(path.resolve('dist/env.js')).href); loadDotEnv();
 const sql = (await import('mssql')).default; const D = (await import('better-sqlite3')).default; const e = process.env;
@@ -12,7 +12,9 @@ const show = (w) => { const rs = rounds(w); for (const r of rs) { r.l = new Map(
   console.log(`round ${r.id} "${r.name}" ${r.status} | items counted ${r.n} | exceptions ${x.n} (not marked checked: ${x.p ?? 0}) | SAP document: ${r.doc ?? (r.att ? 'UNCLEAR SEND' : 'not sent')} | consolidation: ${r.cons ?? 'none'}`); } return rs; };
 const [prefix, whs, docs] = process.argv.slice(2);
 console.log(`===== ${e.SAP_SQL_DATABASE}`);
-for (const n of docs.split(',').map(Number)) {
+const list = docs.startsWith('since:') ? (await Q(`SELECT DocNum FROM OINC WITH (NOLOCK) WHERE CreateDate>='${new Date(docs.slice(6)).toISOString().slice(0, 10).replaceAll('-', '')}' ORDER BY DocEntry`)).map((x) => Number(x.DocNum)) : docs.split(',').map(Number);
+if (!list.length) console.log('no counting documents since that date');
+for (const n of list) {
   const h = (await Q(`SELECT DocEntry, DocNum, Status, Ref2 FROM OINC WITH (NOLOCK) WHERE DocNum=${n}`))[0];
   if (!h) { console.log(`counting document ${n}: not in this company`); continue; }
   const post = await Q(`SELECT DISTINCT DocEntry FROM IQR1 WITH (NOLOCK) WHERE BaseEntry=${Number(h.DocEntry)} AND BaseType=1470000065`);
@@ -20,7 +22,8 @@ for (const n of docs.split(',').map(Number)) {
   console.log(`counting document ${n} (${h.Ref2 ?? '-'}): ${h.Status === 'C' ? 'CLOSED' : 'STILL OPEN'} | stock postings from it: ${post.map((x) => x.DocEntry).join(', ') || 'none'} | rounds still tied to it in the app: ${held.join(', ') || 'none'}`);
 }
 for (const W of whs.split(',')) {
-console.log(`===== warehouse ${W}`); const all = show(W); const live = all.filter((r) => r.n && !r.doc && !r.att);
+console.log(`===== warehouse ${W}`); const all = show(W); const unsent = all.filter((r) => r.n && !r.doc && !r.att); const live = unsent.length ? unsent : all.filter((r) => r.n);
+if (!unsent.length && live.length) console.log('!! EVERY COUNTED ROUND WAS ALREADY SENT TO SAP - comparing what was counted anyway');
 const cid = Math.max(0, ...live.map((r) => r.cons ?? 0)); const R = cid ? live.filter((r) => r.cons === cid) : live; const out = live.filter((r) => !R.includes(r));
 console.log(cid ? `using consolidation ${cid}: rounds ${R.map((r) => r.id).join(', ')}${out.length ? ` | NOT IN IT: rounds ${out.map((r) => r.id).join(', ')}` : ' | no counted round is left out'}` : 'no consolidation: using all unsent rounds');
 if (cid) { const u = db.prepare('SELECT warehouse w, item_code i FROM consolidation_choices WHERE consolidation_id=?').all(cid).length; console.log(`decisions saved for items counted twice: ${u}`); }
