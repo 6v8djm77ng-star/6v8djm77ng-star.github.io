@@ -1,6 +1,7 @@
 import sql from 'mssql';
 import { groupSerials, serialsQuery } from './serials-sql.js';
 import https from 'node:https';
+import { SapRefusedError, sapErrorText } from './refused.js';
 import type { Config } from '../config.js';
 import type { CountingDoc, InventoryCountingInput, ReferenceItem, SapGateway, SnapshotRow, StockMovement } from './types.js';
 import type { SerialNo } from './types.js';
@@ -236,6 +237,18 @@ export class LiveSapGateway implements SapGateway {
     return r ? { docEntry: Number(r.DocEntry), docNum: Number(r.DocNum), open: String(r.Status) !== 'C' } : null;
   }
 
+  async findOpenCountings(itemCode: string, warehouse: string) {
+    // READ-ONLY (OINC/INC1)
+    const req = await this.request();
+    req.input('i', sql.NVarChar(50), itemCode);
+    req.input('w', sql.NVarChar(8), warehouse);
+    const result = await req.query(`
+      SELECT DISTINCT TOP 5 H.DocNum FROM OINC H WITH (NOLOCK)
+      JOIN INC1 L WITH (NOLOCK) ON L.DocEntry = H.DocEntry
+      WHERE H.Status <> 'C' AND L.LineStatus <> 'C' AND L.ItemCode = @i AND L.WhsCode = @w ORDER BY H.DocNum`);
+    return (result.recordset as { DocNum: number }[]).map((r) => Number(r.DocNum));
+  }
+
   async getCountingState(docEntry: number) {
     // READ-ONLY (OINC). Anything but 'C' counts as open.
     const req = await this.request();
@@ -265,7 +278,9 @@ export class LiveSapGateway implements SapGateway {
       return this.sl(method, path, body, false);
     }
     if (res.status >= 400) {
-      throw new Error(`Service Layer ${method} ${path} failed (${res.status}): ${res.body.slice(0, 500)}`);
+      const message = `Service Layer ${method} ${path} failed (${res.status}): ${res.body.slice(0, 500)}`;
+      const text = res.status === 400 ? sapErrorText(res.body) : null;
+      throw text ? new SapRefusedError(message, text) : new Error(message);
     }
     return res.body ? JSON.parse(res.body) : null;
   }

@@ -133,6 +133,12 @@ export class MockSapGateway implements SapGateway {
   /** counting documents closed by hand in SAP (tests) */
   closedCountings = new Set<number>();
 
+  async findOpenCountings(itemCode: string, warehouse: string) {
+    return this.createdDocuments
+      .filter((d) => !this.closedCountings.has(d.docEntry) && d.lines.some((l) => l.itemCode === itemCode && l.warehouse === warehouse))
+      .map((d) => d.docEntry);
+  }
+
   async getCountingState(docEntry: number) {
     const d = this.createdDocuments.find((x) => x.docEntry === docEntry);
     return d ? { docNum: docEntry, open: !this.closedCountings.has(docEntry) && !this.postings.some((p) => p.countingEntry === docEntry) } : null;

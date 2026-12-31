@@ -2,6 +2,7 @@ import type { Db } from '../db/database.js';
 import { audit } from '../db/database.js';
 import type { SapGateway } from '../sap/types.js';
 import { AppError } from './errors.js';
+import { explainSendFailure } from './send-error.js';
 import { addSheet, newWorkbook } from './reports.js';
 import { localDate, type MovedLine, type RoundService } from './rounds.js';
 import type { User } from './users.js';
@@ -526,11 +527,9 @@ export class ConsolidationService {
           });
         } catch (e) {
           audit(this.db, actor.id, 'consolidation.sap_send_failed', 'consolidation', id, { error: String(e) });
-          throw new AppError(
-            'SAP_ERROR',
-            'יצירת מסמך הספירה ב-SAP נכשלה או שהתשובה לא הגיעה. בניסיון הבא המערכת תבדוק קודם ב-SAP אם המסמך כבר נוצר, ולא תיצור מסמך שני.',
-            String(e),
-          );
+          const why = await explainSendFailure(this.sap, e);
+          if (why.notCreated) this.db.prepare('UPDATE consolidations SET sap_send_attempted_at=NULL WHERE id=?').run(id);
+          throw new AppError('SAP_ERROR', why.message, String(e));
         }
         this.markSent(actor, id, doc, movedLines);
         audit(this.db, actor.id, 'consolidation.sap_sent', 'consolidation', id, { ...doc, lines: lines.length, moved: movedLines.length, roundIds });
